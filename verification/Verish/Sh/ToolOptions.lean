@@ -238,7 +238,12 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     (["-h", "--", "--checker", "out/check-help", "out/bench-help"],
       [OsEvent.read ["w", "out", "check-help"], OsEvent.read ["w", "out", "bench-help"]]),
     (["-e", "-n", "data"], [OsEvent.read ["w", "data"]]),
-    (["-e", "a", "--", "data"], [OsEvent.read ["w", "data"]])].all
+    (["-e", "a", "--", "data"], [OsEvent.read ["w", "data"]]),
+    -- A file operand before a later `-e` is a file, not the pattern.
+    (["data", "-e", "a"], [OsEvent.read ["w", "data"]]),
+    (["-h", "data", "-e", "a", "other"], [OsEvent.read ["w", "data"], OsEvent.read ["w", "other"]]),
+    (["-A", "2", "data", "-e", "a"], [OsEvent.read ["w", "data"]]),
+    (["--", "data", "-e", "a"], [OsEvent.read ["w", "-e"], OsEvent.read ["w", "a"]])].all
   fun (args, evs) => reprStr (cmdEventsList ["w"] "grep" args) == reprStr evs
 -- Path and name inspection: `basename`/`dirname` read no file, the
 -- rest read exactly their path operands (a `stat -c` format is not

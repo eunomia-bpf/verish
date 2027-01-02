@@ -329,7 +329,9 @@ option-like pattern, and every other long `grep` option, stay opaque.
 The value of `grep -e` is a pattern, so it is accepted even when it
 looks like a flag, and after `--` the first word is the pattern unless
 `-e` already supplied one; a dash-leading file operand after `--`
-stays opaque.
+stays opaque. Whether `-e` supplies the pattern is decided over the
+whole argument list before the operand scan, so a file operand
+placed before a later `-e` is still a read.
 `sort -o out data` is accepted with a separate output path only.
 
 `tee` and `touch` also take only literal arguments in the frontend and
