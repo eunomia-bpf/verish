@@ -4183,6 +4183,20 @@ fn changes_of_special_variables_stay_opaque() -> Result<()> {
         "AWS_PROFILE=secret aws sts get-caller-identity",
         "export DOCKER_CONFIG=secret; docker ps",
         "unset KUBECONFIG; kubectl get pods",
+        // These name a server, index or config file that a
+        // toolchain fetches code from or verifies against.
+        "GOPROXY=direct go build ./...",
+        "export GOSUMDB=off; go build ./...",
+        "GOFLAGS=-tags=secret go build ./...",
+        "GO111MODULE=off go build ./...",
+        "PIP_INDEX_URL=http://secret pip install x",
+        "npm_config_registry=http://secret npm install x",
+        "NPM_CONFIG_REGISTRY=http://secret npm install x",
+        "VAULT_ADDR=http://secret vault read secret",
+        "KRB5_CONFIG=secret kinit user",
+        "unset GOPROXY; go build ./...",
+        "for GOSUMDB in off; do go build ./...; done",
+        "((GOPROXY = 1)); go build ./...",
         "for NODE_PATH in secret; do node -e '1'; done",
         "read GNUPGHOME; gpg --list-keys",
         "((CLASSPATH = 1)); java -version",
@@ -4214,6 +4228,14 @@ fn changes_of_special_variables_stay_opaque() -> Result<()> {
     for code in [
         "LC_ALL=C FOO=bar cat data",
         "NODE=1 cat data",
+        // Names that only begin like a guarded family stay accepted:
+        // the families are the toolchain variables, not every word
+        // sharing their first letters.
+        "GO=1 cat data",
+        "PIPELINE=1 cat data",
+        "NPM=1 cat data",
+        "VAULT=1 cat data",
+        "KRB=1 cat data",
         "x=5; ((x++))",
         "for _ in a b; do cat data; done",
         "for _ in a; do for _ in b; do cat data; done; done",

@@ -144,15 +144,49 @@ impl Word {
 /// these itself, so a loop over them does not see its items.
 fn special_variable(name: &str) -> bool {
     const PREFIXES: &[&str] = &[
-        "LD_", "GLIBC_", "MALLOC_", "GCONV_", "BASH", "COMP_", "PROMPT", "PYTHON", "GIT_", "CURL_",
-        "SSL", "OPENSSL_", "SSH_", "XDG_", "GREP_", "LESS", "RES_", "HIST", "EPOCH", "RIPGREP_",
+        "LD_",
+        "GLIBC_",
+        "MALLOC_",
+        "GCONV_",
+        "BASH",
+        "COMP_",
+        "PROMPT",
+        "PYTHON",
+        "GIT_",
+        "CURL_",
+        "SSL",
+        "OPENSSL_",
+        "SSH_",
+        "XDG_",
+        "GREP_",
+        "LESS",
+        "RES_",
+        "HIST",
+        "EPOCH",
+        "RIPGREP_",
         // Runtime and tool search-path and credential families:
         // their value names a directory a runtime searches for
         // modules or a file that holds credentials, so a change
         // selects other code or another identity, as with
         // `NODE_PATH`, `PERL5LIB`, `RUBYLIB`, `CLASSPATH`,
         // `GNUPGHOME`, `KUBECONFIG` or `AWS_PROFILE`.
-        "NODE_", "PERL5", "RUBY", "JAVA_", "AWS_",
+        "NODE_",
+        "PERL5",
+        "RUBY",
+        "JAVA_",
+        "AWS_",
+        // Toolchain trust and resolution families: their value
+        // names a server, index or config file that a toolchain
+        // fetches code from, verifies it against, or passes
+        // flags to, so a change selects other code or a weaker
+        // check, as with `GOPROXY`, `GOSUMDB`, `GOFLAGS`,
+        // `PIP_INDEX_URL`, `npm_config_registry`, `VAULT_ADDR`
+        // or `KRB5_CONFIG`.
+        "PIP_",
+        "npm_config_",
+        "NPM_CONFIG_",
+        "VAULT_",
+        "KRB5_",
     ];
     const NAMES: &[&str] = &[
         "_",
@@ -250,6 +284,13 @@ fn special_variable(name: &str) -> bool {
     ];
     NAMES.contains(&name)
         || PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+        // Go names its toolchain variables `GO` plus an upper-case
+        // letter or digit, as in `GOPROXY`, `GOFLAGS` or
+        // `GO111MODULE`; a bare `GO` is not one of them.
+        || (name.len() > 2
+            && name.starts_with("GO")
+            && (name.as_bytes()[2].is_ascii_uppercase()
+                || name.as_bytes()[2].is_ascii_digit()))
         || name.to_ascii_lowercase().ends_with("_proxy")
 }
 
