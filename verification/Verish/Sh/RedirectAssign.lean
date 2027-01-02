@@ -94,7 +94,7 @@ trace, provided it is not `cd` (whose effect is a directory change,
 not an event list). -/
 theorem evalSh_simple_literal {env : List (String × String)} {cwd : NormPath}
     {cmd : String} {args : List String} {redirs : List (RedirKind × String)}
-    {se : List OsEvent} (hcd : cmd ≠ "cd")
+    {se : List OsEvent} (hcd : cmd ≠ "cd" ∧ cmd ≠ "pushd")
     (he : simpleEvents cwd cmd args redirs = some se)
     (hok : procSubstOk (.lit cmd) (args.map .lit)
       (redirs.map fun r => (⟨r.1, .lit r.2⟩ : Redir)) [] = true) :
@@ -108,7 +108,7 @@ theorem evalSh_simple_literal {env : List (String × String)} {cwd : NormPath}
     mapM_evalRedir_lit_map (env ++ env) redirs
   have hargs : List.mapM (evalWord (env ++ env)) (args.map Word.lit) = some args :=
     mapM_evalWord_lit (env ++ env) args
-  rw [evalSh_of_cdOk (by simp [cdOk, hcd])]
+  rw [evalSh_of_cdOk (by simp [cdOk, hcd.1, hcd.2])]
   unfold evalShCwd
   rw [if_pos hok]
   simp only [List.mapM_nil]
@@ -124,7 +124,7 @@ theorem evalSh_simple_literal {env : List (String × String)} {cwd : NormPath}
             | some t => some (r.kind, t) | none => none),
           (none : Option Py.PyAst) with
         | some c, some as, some rs, x =>
-          if (c == "cd") = true then
+          if (c == "cd" || c == "pushd") = true then
             match as, rs with
             | [d], [] => if d.isEmpty = true then none else some (joinPath cwd d, [])
             | x, x_1 => none
@@ -141,7 +141,7 @@ theorem evalSh_simple_literal {env : List (String × String)} {cwd : NormPath}
         | x, x_1, x_2, x_3 => none) = some se
   simp only [mapM_evalWord_lit, mapM_evalRedir_lit_map,
     evalWord, embeddedEvents, beq_iff_eq]
-  rw [ite_eq_right hcd]
+  rw [if_neg (by simp [hcd.1, hcd.2])]
   simp [he]
 
 /-- A literal assignment prefix does not change a simple command's
@@ -149,7 +149,7 @@ trace: the checker evaluates the prefix words and then runs the
 command with the same events. -/
 theorem evalSh_assignPrefix {env : List (String × String)} {cwd : NormPath}
     {cmd : String} {args : List String} {redirs : List (RedirKind × String)}
-    {se : List OsEvent} {name val : String} (hcd : cmd ≠ "cd")
+    {se : List OsEvent} {name val : String} (hcd : cmd ≠ "cd" ∧ cmd ≠ "pushd")
     (he : simpleEvents cwd cmd args redirs = some se)
     (hok : procSubstOk (.lit cmd) (args.map .lit)
       (redirs.map fun r => (⟨r.1, .lit r.2⟩ : Redir)) [(name, .lit val)] = true) :
@@ -161,7 +161,7 @@ theorem evalSh_assignPrefix {env : List (String × String)} {cwd : NormPath}
       | some v => some (kv.fst, v) | none => none)
       [(name, .lit val)] = some [(name, val)] := by
     simp [evalWord]
-  rw [evalSh_of_cdOk (by simp [cdOk, hcd])]
+  rw [evalSh_of_cdOk (by simp [cdOk, hcd.1, hcd.2])]
   unfold evalShCwd
   rw [if_pos hok]
   show Option.map (fun p => p.2)
@@ -179,7 +179,7 @@ theorem evalSh_assignPrefix {env : List (String × String)} {cwd : NormPath}
             | some t => some (r.kind, t) | none => none),
           (none : Option Py.PyAst) with
         | some c, some as, some rs, x =>
-          if (c == "cd") = true then
+          if (c == "cd" || c == "pushd") = true then
             match as, rs with
             | [d], [] => if d.isEmpty = true then none else some (joinPath cwd d, [])
             | x, x_1 => none
@@ -196,7 +196,7 @@ theorem evalSh_assignPrefix {env : List (String × String)} {cwd : NormPath}
         | x, x_1, x_2, x_3 => none) = some se
   simp only [henv, mapM_evalWord_lit, mapM_evalRedir_lit_map,
     evalWord, embeddedEvents, beq_iff_eq]
-  rw [ite_eq_right hcd]
+  rw [if_neg (by simp [hcd.1, hcd.2])]
   simp [he]
 
 /-- An assignment prefix whose value does not resolve is opaque:
@@ -228,7 +228,7 @@ theorem evalSh_assignPrefix_unbound {env : List (String × String)} {cwd : NormP
             | some t => some (r.kind, t) | none => none),
           (none : Option Py.PyAst) with
         | some c, some as, some rs, x =>
-          if (c == "cd") = true then
+          if (c == "cd" || c == "pushd") = true then
             match as, rs with
             | [d], [] => if d.isEmpty = true then none else some (joinPath cwd d, [])
             | x, x_1 => none
@@ -278,7 +278,7 @@ theorem analyzeSh_pipe3_second_flow (ok : cdOk (.pipe (.pipe l m) r) = true)
 /-- The `2>FILE` write of a literal command appears in its summary,
 whatever its other effects. -/
 theorem analyzeSh_errOut_write {cwd : NormPath} {cmd : String} {args : List String}
-    {cevs : List OsEvent} {path : String} (hcd : cmd ≠ "cd")
+    {cevs : List OsEvent} {path : String} (hcd : cmd ≠ "cd" ∧ cmd ≠ "pushd")
     (hc : cmdEvents cwd cmd args = some cevs) (hn : path ≠ "/dev/null")
     (hcmd : cmd ≠ procSubstSentinel) (hpath : path ≠ procSubstSentinel) :
     EventMem (analyzeSh env cwd (.simple (.lit cmd) (args.map .lit)
@@ -293,7 +293,7 @@ theorem analyzeSh_errOut_write {cwd : NormPath} {cmd : String} {args : List Stri
 
 /-- A command read flows to the `2>FILE` target in the summary. -/
 theorem analyzeSh_errOut_flow {cwd : NormPath} {cmd : String} {args : List String}
-    {cevs : List OsEvent} {path : String} (hcd : cmd ≠ "cd")
+    {cevs : List OsEvent} {path : String} (hcd : cmd ≠ "cd" ∧ cmd ≠ "pushd")
     (hc : cmdEvents cwd cmd args = some cevs) (hn : path ≠ "/dev/null")
     (hread : .read a ∈ cevs)
     (hcmd : cmd ≠ procSubstSentinel) (hpath : path ≠ procSubstSentinel) :
@@ -373,7 +373,7 @@ records only the command's own effects plus their stdout flows,
 never a read of a file named by the word. -/
 theorem analyzeSh_herestring_no_events {cwd : NormPath} {cmd : String}
     {args : List String} {cevs : List OsEvent} {word : String}
-    (hcd : cmd ≠ "cd") (hc : cmdEvents cwd cmd args = some cevs)
+    (hcd : cmd ≠ "cd" ∧ cmd ≠ "pushd") (hc : cmdEvents cwd cmd args = some cevs)
     (hcmd : cmd ≠ procSubstSentinel) (hword' : word ≠ procSubstSentinel) :
     evalSh [] cwd (.simple (.lit cmd) (args.map .lit)
       [⟨.herestring, .lit word⟩] [] none) =
@@ -391,7 +391,7 @@ the command's own effects plus their stdout flows, never a read of a
 file named by the body. -/
 theorem analyzeSh_heredoc_no_events {cwd : NormPath} {cmd : String}
     {args : List String} {cevs : List OsEvent} {body : String}
-    (hcd : cmd ≠ "cd") (hc : cmdEvents cwd cmd args = some cevs)
+    (hcd : cmd ≠ "cd" ∧ cmd ≠ "pushd") (hc : cmdEvents cwd cmd args = some cevs)
     (hcmd : cmd ≠ procSubstSentinel) (hbody' : body ≠ procSubstSentinel) :
     evalSh [] cwd (.simple (.lit cmd) (args.map .lit)
       [⟨.heredoc, .lit body⟩] [] none) =
@@ -407,7 +407,7 @@ theorem analyzeSh_heredoc_no_events {cwd : NormPath} {cmd : String}
 
 /-- A command read flows to stdout under `2>&1`. -/
 theorem analyzeSh_errMerge_flow {cwd : NormPath} {cmd : String} {args : List String}
-    {cevs : List OsEvent} (hcd : cmd ≠ "cd")
+    {cevs : List OsEvent} (hcd : cmd ≠ "cd" ∧ cmd ≠ "pushd")
     (hc : cmdEvents cwd cmd args = some cevs) (hread : .read a ∈ cevs)
     (hcmd : cmd ≠ procSubstSentinel) :
     EventMem (analyzeSh env cwd (.simple (.lit cmd) (args.map .lit)
@@ -425,7 +425,7 @@ theorem analyzeSh_errMerge_flow {cwd : NormPath} {cmd : String} {args : List Str
 
 /-- A `3>log` write is recorded in the summary. -/
 theorem analyzeSh_fdOut_write {cwd : NormPath} {cmd : String} {args : List String}
-    {cevs : List OsEvent} {path : String} (hcd : cmd ≠ "cd")
+    {cevs : List OsEvent} {path : String} (hcd : cmd ≠ "cd" ∧ cmd ≠ "pushd")
     (hc : cmdEvents cwd cmd args = some cevs) (hn : path ≠ "/dev/null")
     (hcmd : cmd ≠ procSubstSentinel) (hpath : path ≠ procSubstSentinel) :
     EventMem (analyzeSh env cwd (.simple (.lit cmd) (args.map .lit)
@@ -440,7 +440,7 @@ theorem analyzeSh_fdOut_write {cwd : NormPath} {cmd : String} {args : List Strin
 
 /-- A `3>&1` dup flows every command read to stdout. -/
 theorem analyzeSh_fdDupOut_flow {cwd : NormPath} {cmd : String} {args : List String}
-    {cevs : List OsEvent} (hcd : cmd ≠ "cd")
+    {cevs : List OsEvent} (hcd : cmd ≠ "cd" ∧ cmd ≠ "pushd")
     (hc : cmdEvents cwd cmd args = some cevs) (hread : .read a ∈ cevs)
     (hcmd : cmd ≠ procSubstSentinel) :
     EventMem (analyzeSh env cwd (.simple (.lit cmd) (args.map .lit)

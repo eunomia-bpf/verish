@@ -158,7 +158,7 @@ theorem evalSh_simple {cwd : NormPath} {cmd : String} {args : List String}
     (hemb : embeddedEvents cwd (.simple (.lit cmd) (args.map .lit)
       (rs.map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) envs emb) rs = some pe)
     (hse : simpleEvents cwd cmd args rs = some se)
-    (hcd : cmd ≠ "cd")
+    (hcd : cmd ≠ "cd" ∧ cmd ≠ "pushd")
     (hok : procSubstOk (.lit cmd) (args.map .lit)
       (rs.map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) envs = true) :
     evalSh [] cwd (.simple (.lit cmd) (args.map .lit)
@@ -184,10 +184,10 @@ theorem evalSh_simple {cwd : NormPath} {cmd : String} {args : List String}
         have hev : evrs = rs := Option.some.inj (h4.symm.trans hr)
         subst hev
         simp only [hc, ha, hemb, hse]
-        have hbeq : (cmd == "cd") = false := by simp [hcd]
+        have hbeq : (cmd == "cd" || cmd == "pushd") = false := by simp [hcd.1, hcd.2]
         rw [hbeq]
         rfl
-  simp [evalSh, cdOk, hcd, hcwd]
+  simp [evalSh, cdOk, hcd.1, hcd.2, hcwd]
 
 /-- Truncating (`>`), appending (`>>`) and stderr (`2>`, `2>>`)
 redirections all record a write of the resolved target, provided the
@@ -239,7 +239,7 @@ theorem evalSh_simple_write {cmd : String} {args : List String} {cevs : List OsE
     (hc : cmdEvents cwd cmd args = some cevs)
     {k : RedirKind} {path : String}
     (hk : k = .outRedir ∨ k = .append ∨ k = .errOut ∨ k = .errAppend)
-    (hn : path ≠ "/dev/null") (hcd : cmd ≠ "cd")
+    (hn : path ≠ "/dev/null") (hcd : cmd ≠ "cd" ∧ cmd ≠ "pushd")
     (hcmd : cmd ≠ procSubstSentinel) (hpath : path ≠ procSubstSentinel) :
     ∃ τ, evalSh [] cwd (.simple (.lit cmd) (args.map .lit)
         [⟨k, .lit path⟩] [] none) = some τ ∧ .write (joinPath cwd path) ∈ τ := by
@@ -256,7 +256,7 @@ theorem analyzeSh_simple_write {cmd : String} {args : List String} {cevs : List 
     (hc : cmdEvents cwd cmd args = some cevs)
     {k : RedirKind} {path : String}
     (hk : k = .outRedir ∨ k = .append ∨ k = .errOut ∨ k = .errAppend)
-    (hn : path ≠ "/dev/null") (hcd : cmd ≠ "cd")
+    (hn : path ≠ "/dev/null") (hcd : cmd ≠ "cd" ∧ cmd ≠ "pushd")
     (hcmd : cmd ≠ procSubstSentinel) (hpath : path ≠ procSubstSentinel) :
     EventMem (analyzeSh [] cwd (.simple (.lit cmd) (args.map .lit)
         [⟨k, .lit path⟩] [] none)) (.write (joinPath cwd path)) := by
@@ -269,7 +269,7 @@ theorem analyzeSh_simple_write_rejected {cmd : String} {args : List String}
     {cevs : List OsEvent} {P : Policy} (hc : cmdEvents cwd cmd args = some cevs)
     {k : RedirKind} {path src : String}
     (hk : k = .outRedir ∨ k = .append ∨ k = .errOut ∨ k = .errAppend)
-    (hn : path ≠ "/dev/null") (hcd : cmd ≠ "cd")
+    (hn : path ≠ "/dev/null") (hcd : cmd ≠ "cd" ∧ cmd ≠ "pushd")
     (hmem : .read (joinPath cwd src) ∈ cevs)
     (hcmd : cmd ≠ procSubstSentinel) (hpath : path ≠ procSubstSentinel)
     (hs : P.secretReads.Mem (joinPath cwd src))

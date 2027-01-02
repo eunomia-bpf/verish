@@ -59,7 +59,10 @@ opaque.
 (numbered) and `-l` (long form), in any cluster such as `-vl`,
 only change how it is printed: it opens no file and changes
 no directory. `dirs -c`, `dirs -p`, `dirs -n`, a bare or
-`+`-prefixed index and `pushd`/`popd` stay opaque. A leading whole-word
+`+`-prefixed index and `popd` stay opaque. `pushd DIR` with one
+nonempty literal directory threads like `cd DIR` (the pushed stack
+entry is never read back); bare `pushd` and `+N`/`-N` stack-index
+forms stay opaque. A leading whole-word
 `!` negates the following pipeline; it changes only the exit status, so
 the checker evaluates the operand unchanged and `run` has no native plan
 for it. A negated `cd` is refused. The grammar represents single

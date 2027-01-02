@@ -661,19 +661,23 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         }
         // `dirs` only lists the directory stack in the report-only
         // forms the checker accepts (`dirsOk`). It is analysis-only
-        // and has no native lowering, like `cd`. `pushd` and `popd`
-        // stay opaque: they move the directory and mutate the
-        // stack.
+        // and has no native lowering, like `cd`. `popd` stays
+        // opaque: it pops the unmodeled stack.
         "dirs" => {
             dirs_ok(args)?;
             return Ok(None);
         }
         // The checker threads the directory into later commands
         // (evalShCwd), so one nonempty literal argument is all it needs.
-        // `cd` has no native lowering, so `run` still refuses it.
-        "cd" => {
+        // `pushd DIR` threads like `cd DIR`: the pushed stack entry is
+        // never read back by an accepted command, and `popd` and the
+        // `+N`/`-N` stack-index forms stay opaque. Neither has a native
+        // lowering, so `run` still refuses them.
+        "cd" | "pushd" => {
             ensure!(
-                matches!(args, [dir] if !dir.literal()?.is_empty()),
+                matches!(args, [dir] if !dir.literal()?.is_empty()
+                    && !dir.literal()?.starts_with('-')
+                    && !dir.literal()?.starts_with('+')),
                 "unsupported cd arguments"
             );
             return Ok(None);
