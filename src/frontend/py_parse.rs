@@ -249,6 +249,12 @@ const IMMUTABLE_RESULT_METHODS: &[&str] = &[
     "issuperset",
     "isdisjoint",
     "hex",
+    // Numeric value methods return a number, a string or a fresh
+    // bytes value; none mutates its receiver.
+    "bit_length",
+    "is_integer",
+    "as_integer_ratio",
+    "to_bytes",
 ];
 
 /// The accepted argument-count range of a value-only class constructor
@@ -279,6 +285,7 @@ fn class_value_arity(class: &str, method: &str) -> Option<(usize, usize)> {
         ("bytes", "fromhex") => (1, 1),
         ("str", "maketrans") => (1, 3),
         ("dict", "fromkeys") => (1, 2),
+        ("int", "from_bytes") => (2, 3),
         _ => return None,
     })
 }
@@ -3637,10 +3644,17 @@ fn method(
         // value, so the receiver and every operand decide through
         // the same generic `call_pure` rule. Class methods on a
         // type name (`dict.fromkeys`, `bytes.fromhex`) stay opaque.
+        // The numeric methods below read only the receiver value
+        // and their arguments: `bit_length` and `is_integer` take
+        // none, `as_integer_ratio` none, `hex` on a float none,
+        // and `to_bytes` takes a length, a byte order and an
+        // optional signed flag, so each decides the same way.
         "union" | "intersection" | "difference" | "symmetric_difference" => Some((1, usize::MAX)),
         "issubset" | "issuperset" | "isdisjoint" => Some((1, 1)),
         "copy" => Some((0, 0)),
         "hex" => Some((0, 2)),
+        "bit_length" | "is_integer" | "as_integer_ratio" => Some((0, 0)),
+        "to_bytes" => Some((2, 3)),
         "isalnum" | "isalpha" | "isdecimal" | "isdigit" | "isidentifier" | "islower"
         | "isnumeric" | "isprintable" | "isspace" | "istitle" | "isupper" | "isascii" => {
             Some((0, 0))
