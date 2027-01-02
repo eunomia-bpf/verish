@@ -1332,6 +1332,45 @@ fn word_inner(
 /// opaque. A bare `&` is the background separator, handled by
 /// the parser.
 fn fd_operator(chars: &mut Peekable<Chars<'_>>) -> Result<Option<String>> {
+    // Unnumbered dups: `>&M`, `>&-`, `<&M` and `<&-` name the
+    // default descriptor, `1` for output and `0` for input, so they
+    // take the same `fd:` operators as `1>&M` and `0<&M` and the
+    // parser decides them through the one dup rule. A non-digit or
+    // multi-digit target, or one glued to more text, stays opaque.
+    if matches!(chars.peek(), Some('>' | '<')) && chars.clone().nth(1) == Some('&') {
+        let mut rest = chars.clone();
+        let Some(opener) = rest.next() else {
+            return Ok(None);
+        };
+        rest.next();
+        let tail = match rest.next() {
+            Some('-') => {
+                ensure!(
+                    rest.peek().is_none_or(|c| " \t\n;|&".contains(*c)),
+                    "descriptor redirection"
+                );
+                format!("{opener}&-")
+            }
+            Some(d) if d.is_ascii_digit() => {
+                let mut target = String::from(d);
+                while let Some(d) = rest.next_if(|c| c.is_ascii_digit()) {
+                    target.push(d);
+                }
+                ensure!(
+                    target.parse::<i32>().is_ok_and(|n| n <= 9)
+                        && rest.peek().is_none_or(|c| " \t\n;|&".contains(*c)),
+                    "descriptor redirection"
+                );
+                format!("{opener}&{target}")
+            }
+            _ => return Err(anyhow::anyhow!("descriptor redirection")),
+        };
+        *chars = rest;
+        return Ok(Some(format!(
+            "fd:{}{tail}",
+            if opener == '>' { "1" } else { "0" }
+        )));
+    }
     // Both-streams forms: `&>` / `&>>` are `1>` / `1>>` in one
     // operator, so they keep the plain output kinds.
     if chars.peek() == Some(&'&') && chars.clone().nth(1) == Some('>') {
