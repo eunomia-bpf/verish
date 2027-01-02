@@ -144,15 +144,37 @@ impl Word {
 /// these itself, so a loop over them does not see its items.
 fn special_variable(name: &str) -> bool {
     const PREFIXES: &[&str] = &[
-        "LD_", "GLIBC_", "MALLOC_", "GCONV_", "BASH", "COMP_", "PROMPT", "PYTHON", "GIT_", "CURL_",
-        "SSL", "OPENSSL_", "SSH_", "XDG_", "GREP_", "LESS", "RES_", "HIST", "EPOCH", "RIPGREP_",
+        "LD_",
+        "GLIBC_",
+        "MALLOC_",
+        "GCONV_",
+        "BASH",
+        "COMP_",
+        "PROMPT",
+        "PYTHON",
+        "GIT_",
+        "CURL_",
+        "SSL",
+        "OPENSSL_",
+        "SSH_",
+        "XDG_",
+        "GREP_",
+        "LESS",
+        "RES_",
+        "HIST",
+        "EPOCH",
+        "RIPGREP_",
         // Runtime and tool search-path and credential families:
         // their value names a directory a runtime searches for
         // modules or a file that holds credentials, so a change
         // selects other code or another identity, as with
         // `NODE_PATH`, `PERL5LIB`, `RUBYLIB`, `CLASSPATH`,
         // `GNUPGHOME`, `KUBECONFIG` or `AWS_PROFILE`.
-        "NODE_", "PERL5", "RUBY", "JAVA_", "AWS_",
+        "NODE_",
+        "PERL5",
+        "RUBY",
+        "JAVA_",
+        "AWS_",
         // Tool families whose names select the index, registry,
         // configuration directory or plugin search path a later
         // command reads, so a change selects other code or another
@@ -160,8 +182,33 @@ fn special_variable(name: &str) -> bool {
         // `UV_INDEX_URL`, `GH_CONFIG_DIR` or `QT_PLUGIN_PATH`.
         // The prefix stops at the underscore, so plain names such
         // as `PIP`, `NPM` or `GH` stay ordinary variables.
-        "PIP_", "NPM_", "UV_", "GH_", "PYENV_", "CONDA_", "AZURE_", "KRB5_", "SUDO_", "QT_",
-        "CARGO_", "RUSTUP_", "NVM_",
+        "PIP_",
+        "NPM_",
+        "UV_",
+        "GH_",
+        "PYENV_",
+        "CONDA_",
+        "AZURE_",
+        "KRB5_",
+        "SUDO_",
+        "QT_",
+        "CARGO_",
+        "RUSTUP_",
+        "NVM_",
+        // Package-manager and toolchain-home families: their value
+        // names the home, cache, config directory, prefix or
+        // plugin search path the corresponding tool searches
+        // first, so a change selects other code or configuration,
+        // as with `POETRY_HOME`, `HOMEBREW_PREFIX`, `DENO_DIR`,
+        // `LUA_PATH`, `ASDF_DATA_DIR` or `GRADLE_USER_HOME`. The
+        // prefix stops at the underscore, so plain names such as
+        // `POETRY` or `DENO` stay ordinary variables.
+        "POETRY_",
+        "HOMEBREW_",
+        "DENO_",
+        "LUA_",
+        "ASDF_",
+        "GRADLE_",
         // The Go family: every `GO...` name selects the build
         // cache, module proxy, toolchain root or flags a later
         // `go` command uses, so a change selects other code or
@@ -197,6 +244,13 @@ fn special_variable(name: &str) -> bool {
         "LOCALDOMAIN",
         "NETRC",
         "MAGIC",
+        // Credential-file and client configuration names: their
+        // value names a file that a client reads for credentials
+        // or configuration, so a change selects another identity
+        // or configuration the checker never sees.
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "WGETRC",
+        "DOCKER_AUTH_CONFIG",
         "INPUTRC",
         "DISPLAY",
         "VIRTUAL_ENV",
