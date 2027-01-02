@@ -2719,9 +2719,40 @@ fn assign_and_error_expansions_stay_in_the_ir_for_the_checker() -> Result<()> {
         assert_eq!(tree["op"], "for_in", "{code}");
         assert_eq!(tree["body"]["args"][0], json!({"split": arg}), "{code}");
     }
+    // A `for` list is evaluated before its body, so an
+    // assign-default there keeps its shape for an ordinary name,
+    // exactly as in a simple command's words.
+    for (code, item) in [
+        (
+            "for y in \"${f:=data}\"; do echo a; done",
+            assign_word("f", true, json!({"lit": "data"})),
+        ),
+        (
+            "for y in \"${f:=pre${g:-/x}}\"; do echo a; done",
+            assign_word(
+                "f",
+                true,
+                json!({"concat": [
+                    {"lit": "pre"},
+                    default_word("g", true, true, json!({"lit": "/x"}))
+                ]}),
+            ),
+        ),
+        (
+            "select y in \"${f:=data}\"; do echo a; done",
+            assign_word("f", true, json!({"lit": "data"})),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "for_in", "{code}");
+        assert_eq!(tree["items"][0], item, "{code}");
+    }
     // An assign-default that would write a loop variable, `IFS`, a
     // special variable or an arithmetic name stays opaque, as do
-    // glob and command-substitution forms.
+    // glob and command-substitution forms. The list of a `for` or
+    // `select` is checked the same way: it runs before the body,
+    // so writing an enclosing loop variable there would change
+    // the binding the tree keeps for the commands after the loop.
     for code in [
         "for f in data; do cat ${f:=other}; done",
         "for f in data; do cat ${IFS:=x}; done",
@@ -2731,6 +2762,12 @@ fn assign_and_error_expansions_stay_in_the_ir_for_the_checker() -> Result<()> {
         "cat ${f:=data; done",
         "cat ${f:-${PATH:=/x}}",
         "((x = 1)); cat ${x:=2}",
+        "((x = 1)); for y in \"${x:=2}\"; do cat in; done",
+        "for x in ''; do for y in \"${x:=/../secret}\"; do echo a; done; cat \"sub$x\"; done",
+        "for y in \"${PATH:=/x}\"; do cat in; done",
+        "for y in \"${IFS:=x}\"; do cat in; done",
+        "for y in \"${f:-${PATH:=/x}}\"; do cat in; done",
+        "select y in \"${y:=2}\"; do echo a; done",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }

@@ -2130,6 +2130,32 @@ impl Parser {
     /// been seen; the decision is made on the final words, so a
     /// command that is not a modeled tool stays opaque here exactly
     /// as it would outside a function.
+    /// An assign-default writes its target when the value is unset
+    /// (or empty under `:`). The checker tracks no bindings, so a
+    /// write to a loop variable, `IFS`, a special variable or a
+    /// name the program's arithmetic reads would let a later word
+    /// decide from a value the tree does not keep, exactly as for
+    /// an assignment prefix. Every word position that can hold an
+    /// assign-default goes through this check, not only the words
+    /// of a simple command: a `for` list is evaluated before the
+    /// body runs, so `${x:=...}` there would change a binding the
+    /// loop itself keeps.
+    fn check_assign_defaults<'a>(&self, words: impl Iterator<Item = &'a Word>) -> Result<()> {
+        for word in words {
+            for target in assign_targets(word) {
+                ensure!(
+                    !self.loop_names.iter().any(|n| n == &target),
+                    "assign-default of a loop variable or IFS"
+                );
+                ensure!(
+                    !special_variable(&target) && !arith_names(&self.arith).any(|n| n == target),
+                    "assign-default of a variable that arithmetic, Bash or a tool uses"
+                );
+            }
+        }
+        Ok(())
+    }
+
     fn validate(&self, sh: Sh) -> Result<Sh> {
         match sh {
             Sh::Simple {
@@ -2139,30 +2165,12 @@ impl Parser {
                 env_assigns,
                 embedded_py: _,
             } => {
-                // An assign-default writes its target when the
-                // value is unset (or empty under `:`). The
-                // checker tracks no bindings, so a write to a
-                // loop variable, `IFS`, a special variable or a
-                // name the program's arithmetic reads would let a
-                // later word decide from a value the tree does
-                // not keep, exactly as for an assignment prefix.
-                for word in std::iter::once(&cmd)
-                    .chain(args.iter())
-                    .chain(redirects.iter().map(|r| &r.target))
-                    .chain(env_assigns.iter().map(|(_, v)| v))
-                {
-                    for target in assign_targets(word) {
-                        ensure!(
-                            !self.loop_names.iter().any(|n| n == &target),
-                            "assign-default of a loop variable or IFS"
-                        );
-                        ensure!(
-                            !special_variable(&target)
-                                && !arith_names(&self.arith).any(|n| n == target),
-                            "assign-default of a variable that arithmetic, Bash or a tool uses"
-                        );
-                    }
-                }
+                self.check_assign_defaults(
+                    std::iter::once(&cmd)
+                        .chain(args.iter())
+                        .chain(redirects.iter().map(|r| &r.target))
+                        .chain(env_assigns.iter().map(|(_, v)| v)),
+                )?;
                 // `python3 -` reads its program from stdin, so a
                 // heredoc on the command is the program: parse its
                 // body with the Python frontend, exactly as a
@@ -2349,6 +2357,11 @@ impl Parser {
                 right: Box::new(self.validate(*right)?),
             }),
             Sh::ForIn { var, items, body } => {
+                // The list is evaluated once, before the body, and
+                // an assign-default in it writes a binding the
+                // checker does not track, exactly as in a simple
+                // command's words.
+                self.check_assign_defaults(items.iter())?;
                 // Each command stores its last argument in `_`. An empty
                 // name leaves every use of it unbound.
                 let var = if var == "_" { String::new() } else { var };
