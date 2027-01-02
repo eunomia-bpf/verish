@@ -274,6 +274,17 @@ redirect rules, and a herestring names no file. Value-taking flags
 extra names and dynamic words stay opaque, and `mapfile` has no
 native execution plan.
 
+The `getopts` builtin accepts `getopts OPTSTRING NAME` and
+`getopts -n PROG OPTSTRING NAME`, and reports no effects of its
+own: it binds only `NAME`, `OPTARG` and `OPTIND`, which the
+checker does not track, and opens no file. The optstring is a
+nonempty literal of option letters and digits with `:`/`?`
+markers and at least one option. A bad optstring, a flag-like or
+dynamic name, a `-n` without a program name, extra operands, and
+a binding of a `for` variable, a function name, a special
+variable or a name the program uses in arithmetic stay opaque,
+and `getopts` has no native execution plan.
+
 `coproc` desugars to a subshell around the wrapped pipeline, like a
 `&` backgrounding: the command runs in a subshell connected by a pair
 of pipes, so its effects are the pipeline's. A name before a compound

@@ -75,6 +75,40 @@ fn read_ok(args: &[Word]) -> Result<()> {
     Ok(())
 }
 
+/// Literal `getopts` optstring and bound name, mirroring the
+/// checker's `getoptsOk`: `getopts OPTSTRING NAME` or
+/// `getopts -n PROG OPTSTRING NAME`. The optstring is a nonempty
+/// literal of option letters and digits with `:` and `?` markers
+/// and at least one option; the names are plain identifiers. The
+/// builtin binds only `NAME`, `OPTARG` and `OPTIND`, consumes no
+/// stdin and opens no file, so it reports no effects of its own.
+/// A bad optstring, a flag-like name, a dynamic word or any other
+/// shape stays opaque.
+fn getopts_ok(args: &[Word]) -> Result<()> {
+    let (spec, name) = match args {
+        [spec, name] => (spec, name),
+        [flag, prog, spec, name] if flag.literal()? == "-n" => {
+            ensure!(nonflag(prog.literal()?), "unsupported getopts arguments");
+            (spec, name)
+        }
+        _ => bail!("unsupported getopts arguments"),
+    };
+    let text = spec.literal()?;
+    ensure!(
+        !text.is_empty()
+            && text
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == ':' || c == '?')
+            && text.chars().any(|c| c.is_ascii_alphanumeric()),
+        "unsupported getopts arguments"
+    );
+    ensure!(
+        super::sh_lex::identifier(name.literal()?),
+        "unsupported getopts arguments"
+    );
+    Ok(())
+}
+
 /// Literal `mapfile`/`readarray` options and array name: only the
 /// valueless flags `-r` (keep backslashes literal) and `-t` (strip
 /// the trailing delimiter) and one plain identifier. Every other
@@ -540,6 +574,10 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         // checker's `declOk`, and the parser refuses names the
         // shell or a tool reads, loop variables and function names.
         // All are analysis-only and have no native lowering.
+        "getopts" => {
+            getopts_ok(args)?;
+            return Ok(None);
+        }
         "export" | "declare" | "local" | "readonly" | "typeset" => {
             decl_ok(args)?;
             return Ok(None);

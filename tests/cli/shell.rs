@@ -3636,6 +3636,57 @@ fn read_and_exec_bindings_and_replacement_are_analysis_only() -> Result<()> {
         String::from_utf8(out.stderr)?.contains("unsupported native"),
         "mapfile -t lines < data"
     );
+    // `getopts` binds only its name, `OPTARG` and `OPTIND`, which
+    // the checker does not track, and opens no file. The optstring
+    // is a literal of option letters and digits with `:`/`?`
+    // markers and at least one option.
+    for code in [
+        "getopts ab:c opt",
+        "getopts :ab:c opt",
+        "getopts a:b opt",
+        "getopts -n prog ab:c opt",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+    }
+    // The usual loop form reaches the checker as a while.
+    assert_eq!(
+        f.ast("sh", "while getopts ab:c opt; do echo \"$opt\"; done")?["op"],
+        "while_do"
+    );
+    // A bad optstring, a flag-like or dynamic name, a `-n` without
+    // a program name, extra operands, and a binding of a loop
+    // variable, a function name, a special variable or an
+    // arithmetic name stay opaque.
+    for code in [
+        "getopts",
+        "getopts ab:c",
+        "getopts '' opt",
+        "getopts '::' opt",
+        "getopts 'a-b' opt",
+        "getopts 'a b' opt",
+        "getopts ab:c 1opt",
+        "getopts ab:c $opt",
+        "getopts ab:c opt extra",
+        "getopts -n ab:c opt",
+        "getopts -n -x ab:c opt",
+        "getopts -n prog ab:c opt extra",
+        "for opt in a; do getopts ab:c opt; done",
+        "getopts ab:c PATH",
+        "getopts ab:c OPTIND",
+        "getopts ab:c OPTARG",
+        "getopts ab:c opt; ((opt))",
+        "getopts ab:c opt; ((opt + 1))",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // `getopts` has no native lowering.
+    let out = f.cli().args(["run", "-c", "getopts ab:c opt"]).output()?;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8(out.stderr)?.contains("unsupported native"),
+        "getopts ab:c opt"
+    );
     // `exec` replaces the shell with the wrapped command, so the IR
     // is the wrapped pipeline itself.
     for (code, cmd) in [

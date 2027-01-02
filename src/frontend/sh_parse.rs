@@ -2125,6 +2125,27 @@ impl Parser {
                         );
                     }
                 }
+                // `getopts` binds its last argument and `OPTIND`,
+                // which the tree also keeps for loop variables,
+                // functions and arithmetic, so a binding of one of
+                // them is refused. The checker gates `OPTARG` too,
+                // which is special, so the name itself is checked
+                // against the same list as the other bindings.
+                if cmd.literal()? == "getopts" {
+                    let Some(name_word) = args.last() else {
+                        bail!("getopts without a bound name");
+                    };
+                    let name = name_word.literal()?;
+                    ensure!(
+                        !self.loop_names.iter().any(|n| n == name)
+                            && !self.functions.iter().any(|n| n == name),
+                        "getopts binding of a loop variable or a function"
+                    );
+                    ensure!(
+                        !special_variable(name) && !arith_names(&self.arith).any(|n| n == name),
+                        "getopts binding of a variable that arithmetic, Bash or a tool uses"
+                    );
+                }
                 // A declaration binds these variables, which the
                 // tree still tracks for loop variables and functions,
                 // so a declaration of one of them is refused. The
