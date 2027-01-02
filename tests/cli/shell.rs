@@ -3139,6 +3139,7 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
         "alias -p",
         "alias ll",
         "history",
+        "times",
         "history 5",
         "history -p echo hi",
         "history -p 'echo $HOME'",
@@ -3171,6 +3172,9 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
     // Mutating forms, history-file forms, editor forms and dynamic
     // words stay opaque.
     for code in [
+        "times 1",
+        "times -p",
+        "times $x",
         "caller -1",
         "caller x",
         "caller 1 2",
