@@ -441,6 +441,41 @@ event while keeping the slot it occupies in the operand list. -/
 def procSubstWrites (cwd : NormPath) (args : List String) : List OsEvent :=
   (args.filter (fun a => !isProcSubstArg a)).map (fun a => .write (joinPath cwd a))
 
+/-- `jq` file operands: the non-flag words after the leading valueless
+flags, an optional `--` and the single filter.  A bare `-` is stdin
+and names no file. -/
+def jqFiles : List String → List String
+  | [] => []
+  | "--" :: rest =>
+    match rest with
+    | _ :: t => t.filter (fun a => !a.startsWith "-" || a == "-")
+    | [] => []
+  | a :: rest =>
+    if a.startsWith "-" && a != "-" then jqFiles rest
+    else rest.filter (fun b => !b.startsWith "-" || b == "-")
+
+/-- `jq` argument shape: valueless flags only, exactly one filter,
+then one or more file operands.  The value-taking and module-loading
+forms (`--arg`, `--argjson`, `--slurpfile`, `--rawfile`, `--from-file`,
+`-f`, `-L`, and any long option) name additional files or code, so
+they stay refused.  A filter is the first non-flag word, so a filter
+that looks like a flag needs `-f` and stays refused. -/
+def jqOk : List String → Bool
+  | [] => false
+  | a :: rest =>
+    if a == "--" then
+      match rest with
+      | _ :: files => !files.isEmpty
+      | [] => false
+    else if a.startsWith "--" then false
+    else if a.startsWith "-" && a != "-" then
+      match a.toList with
+      | ['-', c] => (c == 'c' || c == 'r' || c == 's' || c == 'e') && jqOk rest
+      | '-' :: cs => cs.all (fun c => c == 'c' || c == 'r' || c == 's' || c == 'e')
+          && jqOk rest
+      | _ => false
+    else
+      !rest.isEmpty && rest.all (fun b => !b.startsWith "-" || b == "-")
 /-- Events of a tool with an audited specification. -/
 def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List OsEvent :=
   let files := filesOf args
@@ -627,6 +662,10 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "realpath" | "readlink" => procSubstReads cwd (filesOf args)
   | "stat" => procSubstReads cwd (statOperands args)
   | "file" => procSubstReads cwd (filesOf args)
+  | "jq" =>
+    -- Reads exactly its file operands; `-` is stdin, which names
+    -- no file.  The filter itself is never interpreted.
+    procSubstReads cwd (jqFiles args)
   | "test" | "[" =>
     procSubstReads cwd (testFiles cmd args)
   | "c_filter" =>
@@ -1256,6 +1295,10 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   -- `file -f`/`-m` name a list or magic file; long options stay
   -- refused. `-` is stdin, which names no file.
   | "file" => optionsOk "bcdhLiNsvzZ0" "" "" true args && !(filesOf args).isEmpty
+  -- `jq` reads exactly its file operands; its filter and valueless
+  -- flags name no file.  Value-taking and module-loading forms
+  -- name additional files or code and stay refused in `jqOk`.
+  | "jq" => jqOk args
   -- `rg` searches its file operands like `grep`; `--pre`/`--pre-glob`
   -- run a program, `--files-from` names a list file, and `--output`
   -- names a destination, so all stay refused.
@@ -1278,7 +1321,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "cp" | "mv" | "rm" | "mkdir" | "git" | "curl" | "wget" | "diff" | "cmp" | "comm"
   | "du" | "sha256sum" | "md5sum" | "sha1sum" | "c_filter" | "test" | "[" | "tee" | "touch"
   | "base64" | "od" | "xxd" | "nl"
-  | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => true
+  | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" | "jq" => true
   | ":" | "set" | "unset" | "read" | "mapfile" | "readarray" | "export" | "declare" | "local" | "readonly" | "typeset"
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
   | "fg" | "bg" | "suspend" | "umask" | "ulimit" | "dirs"

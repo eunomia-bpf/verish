@@ -536,6 +536,22 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
 -- `type` and `hash` only report or forget command-table state, so
 -- they have no file effect, except for the forms that would list
 -- aliases or change later resolution.
+-- `jq` reads exactly its file operands: valueless flags, one filter,
+-- then files.  Value-taking, module-loading and `-n` forms name
+-- other files or change the input model, so they stay refused.
+#guard [("jq", [".", "data"]), ("jq", ["-c", ".a", "data"]), ("jq", ["-rs", ".", "a", "b"]),
+    ("jq", ["--", ".", "data"]), ("jq", [".", "-"]), ("jq", ["-e", ".", "data"])].all
+  fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) ==
+    reprStr (some (((jqFiles args).filter (fun a => !isProcSubstArg a)).map (fun a => OsEvent.read (joinPath ["w"] a))))
+#guard [("jq", []), ("jq", ["."]), ("jq", ["-n", "."]), ("jq", ["-n", ".", "data"]),
+    ("jq", ["--arg", "x", "1", ".", "data"]), ("jq", ["--argjson", "x", "1", ".", "data"]),
+    ("jq", ["--slurpfile", "x", "list", ".", "data"]), ("jq", ["--rawfile", "x", "list", ".", "data"]),
+    ("jq", ["--from-file", "prog", "data"]), ("jq", ["-f", "prog", "data"]),
+    ("jq", ["-L", "lib", ".", "data"]), ("jq", ["--compact-output", ".", "data"]),
+    ("jq", ["-c", "."]), ("jq", [".", "--other"]), ("jq", ["-x", ".", "data"]),
+    ("jq", ["-c", ".", "data", "-e"])].all
+  fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+
 #guard [("type", ["cat"]), ("type", ["-t", "cat"]), ("type", ["-a", "-P", "cat"]),
     ("hash", []), ("hash", ["-r"]), ("hash", ["cat"]), ("hash", ["cat", "ls"])].all
   fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
