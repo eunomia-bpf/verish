@@ -2239,6 +2239,44 @@ impl Parser {
                         );
                     }
                 }
+                // `printf -v NAME` stores its output in `NAME`, and
+                // `printf -vNAME` spells the same binding without a
+                // separate word. The checker decides no path from a
+                // binding of an ordinary name, so that form stays
+                // accepted, but a target that a loop, arithmetic,
+                // Bash or a tool reads is refused, as for `read`
+                // and `getopts`. A dynamic first word cannot reach
+                // here: `specs` refuses a non-literal first word.
+                if cmd.literal()? == "printf" {
+                    let mut bound: Option<&str> = None;
+                    if let Some(first) = args.first() {
+                        let first = first.literal()?;
+                        if first == "-v" {
+                            let Some(word) = args.get(1) else {
+                                bail!("printf -v without a name")
+                            };
+                            // A dynamic name could expand to a
+                            // loop variable or a special variable,
+                            // so it stays opaque.
+                            bound = Some(word.literal()?);
+                        } else if let Some(name) =
+                            first.strip_prefix("-v").filter(|n| !n.is_empty())
+                        {
+                            bound = Some(name);
+                        }
+                    }
+                    if let Some(name) = bound {
+                        ensure!(identifier(name), "printf -v of a non-identifier name");
+                        ensure!(
+                            !self.loop_names.iter().any(|n| n == name),
+                            "printf -v of a loop variable or IFS"
+                        );
+                        ensure!(
+                            !special_variable(name) && !arith_names(&self.arith).any(|n| n == name),
+                            "printf -v of a variable that arithmetic, Bash or a tool uses"
+                        );
+                    }
+                }
                 // `getopts` binds its last argument and `OPTIND`,
                 // which the tree also keeps for loop variables,
                 // functions and arithmetic, so a binding of one of
