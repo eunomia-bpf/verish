@@ -799,14 +799,28 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         // (evalShCwd), so one nonempty literal argument is all it needs.
         // `pushd DIR` threads like `cd DIR`: the pushed stack entry is
         // never read back by an accepted command, and `popd` and the
-        // `+N`/`-N` stack-index forms stay opaque. Neither has a native
-        // lowering, so `run` still refuses them.
-        "cd" | "pushd" => {
+        // `+N`/`-N` stack-index forms stay opaque. `pushd DIR1 DIR2`
+        // pushes `DIR1` and switches to `DIR2`, so it threads `DIR2`
+        // the same way; `cd` still takes one argument. Neither has a
+        // native lowering, so `run` still refuses them.
+        "cd" => {
             ensure!(
                 matches!(args, [dir] if !dir.literal()?.is_empty()
                     && !dir.literal()?.starts_with('-')
                     && !dir.literal()?.starts_with('+')),
                 "unsupported cd arguments"
+            );
+            return Ok(None);
+        }
+        "pushd" => {
+            let dirs = |dir: &Word| -> Result<bool> {
+                let text = dir.literal()?;
+                Ok(!text.is_empty() && !text.starts_with('-') && !text.starts_with('+'))
+            };
+            ensure!(
+                matches!(args, [d] if dirs(d)?)
+                    || matches!(args, [d1, d2] if dirs(d1)? && dirs(d2)?),
+                "unsupported pushd arguments"
             );
             return Ok(None);
         }

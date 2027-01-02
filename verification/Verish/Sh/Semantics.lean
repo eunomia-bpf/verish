@@ -1649,10 +1649,17 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
       | some c, some as, some rs, _ =>
         if c == "cd" || c == "pushd" then
           -- A redirection would name a file the trace does not record.
+          -- `pushd DIR1 DIR2` pushes `DIR1` and switches to `DIR2`;
+          -- only the switch is read back, so it threads `DIR2` like
+          -- `cd DIR2`. `cd` takes one directory.
           match as, rs with
           | [d], [] =>
             if d.isEmpty then none
             else some (joinPath cwd d, [])
+          | [d₁, d₂], [] =>
+            if c == "pushd" && !d₁.isEmpty && !d₂.isEmpty then
+              some (joinPath cwd d₂, [])
+            else none
           | _, _ => none
         else
           match embeddedEvents cwd (.simple cmd args redirs envs emb) rs with
@@ -1820,9 +1827,12 @@ theorem evalShCwd_cd_redirected (cwd : NormPath) (d : String) (r : Redir) :
   | some t => simp
 
 -- `pushd` threads the same directory as `cd DIR` for a plain literal
--- directory: no argument, an empty directory, extra arguments or a
--- redirection are refused, and a `+N`/`-N` stack index is refused by
--- `cdOk`, so `evalSh` has no evaluation for it.
+-- directory: no argument, an empty directory or a redirection are
+-- refused, and a `+N`/`-N` stack index is refused by `cdOk`, so
+-- `evalSh` has no evaluation for it. `pushd DIR1 DIR2` pushes
+-- `DIR1` and switches to `DIR2`, so it threads `DIR2` the same way;
+-- an empty or flag-like operand is refused, as `cdOk` refuses
+-- flag-like words and the evaluation refuses empty ones.
 theorem evalShCwd_pushd (cwd : NormPath) (d : String) (hd : d ≠ "") :
     evalShCwd [] cwd (.simple (.lit "pushd") [.lit d] [] [] none)
       = some (joinPath cwd d, []) := by
@@ -1839,8 +1849,25 @@ theorem evalShCwd_pushd_empty (cwd : NormPath) :
   unfold evalShCwd
   simp [evalWord]
 
-theorem evalShCwd_pushd_two_args (cwd : NormPath) (a b : String) :
-    evalShCwd [] cwd (.simple (.lit "pushd") [.lit a, .lit b] [] [] none) = none := by
+theorem evalShCwd_pushd_two_args (cwd : NormPath) (d₁ d₂ : String)
+    (h₁ : d₁ ≠ "") (h₂ : d₂ ≠ "") :
+    evalShCwd [] cwd (.simple (.lit "pushd") [.lit d₁, .lit d₂] [] [] none)
+      = some (joinPath cwd d₂, []) := by
+  unfold evalShCwd
+  simp [evalWord, h₁, h₂, procSubstOk, isProcSubstWord, procSubstSentinel]
+
+theorem evalShCwd_pushd_two_args_first_empty (cwd : NormPath) (d₂ : String) :
+    evalShCwd [] cwd (.simple (.lit "pushd") [.lit "", .lit d₂] [] [] none) = none := by
+  unfold evalShCwd
+  simp [evalWord]
+
+theorem evalShCwd_pushd_two_args_second_empty (cwd : NormPath) (d₁ : String) :
+    evalShCwd [] cwd (.simple (.lit "pushd") [.lit d₁, .lit ""] [] [] none) = none := by
+  unfold evalShCwd
+  simp [evalWord]
+
+theorem evalShCwd_pushd_three_args (cwd : NormPath) (a b c : String) :
+    evalShCwd [] cwd (.simple (.lit "pushd") [.lit a, .lit b, .lit c] [] [] none) = none := by
   unfold evalShCwd
   simp [evalWord]
 
