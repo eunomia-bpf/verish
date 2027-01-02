@@ -2293,6 +2293,77 @@ theorem cmdEvents_getopts_extra :
     cmdEvents ["w"] "getopts" ["ab:c", "opt", "extra"] = none := by
   simp [cmdEvents, toolOptionsOk, getoptsOk]
 
+theorem cmdEvents_compgen_no_args :
+    cmdEvents ["w"] "compgen" [] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, compgenOk]
+
+theorem cmdEvents_compgen_in_memory_table :
+    cmdEvents ["w"] "compgen" ["-v"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, compgenOk]
+
+theorem cmdEvents_compgen_prefix :
+    cmdEvents ["w"] "compgen" ["-a", "ll"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, compgenOk]
+
+theorem compgenOk_table_with_any_prefix :
+    ∀ (flag : String) (pre : String),
+      (flag = "-a" ∨ flag = "-e" ∨ flag = "-k" ∨ flag = "-s" ∨ flag = "-v")
+        → !pre.startsWith "-" → compgenOk [flag, pre] = true := by
+  intro flag pre hflag hprefix
+  rcases hflag with rfl | rfl | rfl | rfl | rfl <;> simp [compgenOk, hprefix]
+
+theorem compgenOk_refuses_filesystem_scan :
+    ∀ (pre : String), compgenOk ["-f", pre] = false := by
+  intro pre
+  simp [compgenOk]
+
+theorem compgenOk_refuses_command_search :
+    ∀ (pre : String), compgenOk ["-c", pre] = false := by
+  intro pre
+  simp [compgenOk]
+
+theorem compgenOk_refuses_user_database :
+    ∀ (pre : String), compgenOk ["-d", pre] = false := by
+  intro pre
+  simp [compgenOk]
+
+theorem compgenOk_refuses_host_table :
+    ∀ (pre : String), compgenOk ["-u", pre] = false := by
+  intro pre
+  simp [compgenOk]
+
+theorem compgenOk_refuses_callback :
+    ∀ (cb : String) (pre : String), compgenOk ["-C", cb, pre] = false := by
+  intro cb pre
+  simp [compgenOk]
+
+theorem compgenOk_refuses_word_list :
+    ∀ (words : String) (pre : String), compgenOk ["-W", words, pre] = false := by
+  intro words pre
+  simp [compgenOk]
+
+theorem compgenOk_refuses_flag_prefix :
+    ∀ (flag : String), flag.startsWith "-" → compgenOk ["-v", flag] = false := by
+  intro flag hflag
+  simp [compgenOk, hflag]
+
+theorem compgenOk_refuses_extra_operands :
+    ∀ (a b : String), compgenOk ["-v", a, b] = false := by
+  intro a b
+  simp [compgenOk]
+
+theorem compgenOk_refuses_cluster :
+    compgenOk ["-av"] = false := by
+  simp [compgenOk]
+
+theorem cmdEvents_compgen_filesystem :
+    cmdEvents ["w"] "compgen" ["-f", "da"] = none := by
+  simp [cmdEvents, toolOptionsOk, compgenOk]
+
+theorem cmdEvents_compgen_callback :
+    cmdEvents ["w"] "compgen" ["-C", "fn", "da"] = none := by
+  simp [cmdEvents, toolOptionsOk, compgenOk]
+
 theorem cmdEvents_times_no_args :
     cmdEvents ["w"] "times" [] = some [] := by
   simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, timesOk]
