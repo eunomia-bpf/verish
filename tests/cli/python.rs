@@ -775,6 +775,31 @@ fn python_update_in_place_reaches_each_name_of_the_object() -> Result<()> {
         ("l = [1]\nm = l\nm.append(x)\nprint(l)", "l", "m"),
         ("l = [1]\nm = l\nm.insert(0, x)\nprint(l)", "l", "m"),
         ("d = {}\nm = d\nm.setdefault(1, x)\nprint(d)", "d", "m"),
+        // An item assignment reaches every alias of the container,
+        // and the container holds the key and the value.
+        ("d = {}\nm = d\nm[\"a\"] = x\nprint(d)", "d", "m"),
+        ("d = {}\nm = d\nm[x] = 1\nprint(d)", "d", "m"),
+        ("d = {}\nm = d\nm[\"a\"] += x\nprint(d)", "d", "m"),
+        (
+            "l = [1]\nd = {}\nd[\"a\"] = l\nl.append(x)\nprint(d)",
+            "d",
+            "l",
+        ),
+        (
+            "l = [1]\nd = {}\nd[\"a\"] = l\nl += [x]\nprint(d)",
+            "d",
+            "l",
+        ),
+        (
+            "l = [1]\nd = {}\nd[\"a\"] = l\nl[0] = x\nprint(d)",
+            "d",
+            "l",
+        ),
+        (
+            "l = [1]\nd = {}\nd[\"a\"] = l\nm = d[\"a\"]\nm.append(x)\nprint(l)",
+            "l",
+            "m",
+        ),
         // `p` has `l`.
         (
             "l = [1]\np = []\np.append(l)\nl.append(x)\nprint(p)",
@@ -3848,8 +3873,10 @@ fn python_item_assignment_decides_container_key_and_value_through_call_pure() ->
         tree["stmts"][1],
         json!({"op":"assign","var":"d","expr":pure(json!([
             {"e":"var","name":"d"},
-            {"e":"lit_str","v":"k"},
-            {"e":"lit_other"}
+            pure(json!([
+                {"e":"lit_str","v":"k"},
+                {"e":"lit_other"}
+            ]))
         ]))})
     );
     assert_eq!(
@@ -3864,7 +3891,8 @@ fn python_item_assignment_decides_container_key_and_value_through_call_pure() ->
     assert_eq!(
         tree["stmts"][1],
         json!({"op":"assign","var":"d","expr":pure(json!([
-            {"e":"var","name":"d"}, file.clone(), file.clone()
+            {"e":"var","name":"d"},
+            pure(json!([file.clone(), file.clone()]))
         ]))})
     );
     // An augmented item assignment decides the same three parts.
@@ -3872,7 +3900,8 @@ fn python_item_assignment_decides_container_key_and_value_through_call_pure() ->
     assert_eq!(
         tree["stmts"][1],
         json!({"op":"assign","var":"l","expr":pure(json!([
-            {"e":"var","name":"l"}, {"e":"lit_other"}, file.clone()
+            {"e":"var","name":"l"},
+            pure(json!([{"e":"lit_other"}, file.clone()]))
         ]))})
     );
     // The shell-embedded frontend lowers the same statements.
