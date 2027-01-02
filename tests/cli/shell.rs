@@ -630,6 +630,75 @@ fn test_and_bracket_preserve_file_primaries_and_refuse_others() -> Result<()> {
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
+    // A parameter expansion is a single operand the checker decides
+    // from the environment it binds, exactly as a variable is, so it
+    // keeps its shape in string, file and `-z`/`-n` positions and
+    // in `[[ ]]` and `case` subjects. The split marker stays on the
+    // unquoted form, as it does for a variable.
+    for (code, arg) in [
+        (
+            "test ${x:-b} = a",
+            json!({"split": default_word("x", true, true, json!({"lit": "b"}))}),
+        ),
+        (
+            "test -z ${x:-b}",
+            json!({"split": default_word("x", true, true, json!({"lit": "b"}))}),
+        ),
+        (
+            "test -f ${x:-b}",
+            json!({"split": default_word("x", true, true, json!({"lit": "b"}))}),
+        ),
+        (
+            "test ${x:-b} -nt ${y:-c}",
+            json!({"split": default_word("x", true, true, json!({"lit": "b"}))}),
+        ),
+        (
+            "test ${x#pat} = a",
+            json!({"split": trim_word("x", true, false, "pat")}),
+        ),
+        (
+            "test ${x^^} = a",
+            json!({"split": case_word("x", true, true)}),
+        ),
+        (
+            "test ${x:?m} = a",
+            json!({"split": error_word("x", true, json!({"lit": "m"}))}),
+        ),
+        (
+            "test ${!x} = a",
+            json!({"split": {"indirect": {"name": "x"}}}),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert!(
+            tree["args"]
+                .as_array()
+                .is_some_and(|args| args.contains(&arg)),
+            "{code}: {arg}"
+        );
+    }
+    let tree = f.ast("sh", "[[ ${x:-b} == a ]]")?;
+    assert_eq!(
+        tree["args"][0],
+        default_word("x", true, true, json!({"lit": "b"}))
+    );
+    let tree = f.ast("sh", "case ${x:-c} in a) cat a ;; esac")?;
+    assert_eq!(
+        tree["cond"]["args"][0],
+        default_word("x", true, true, json!({"lit": "c"}))
+    );
+    // An expansion still stays opaque in integer and `-t` positions,
+    // as a variable does: the shape rules mask it as a non-numeric
+    // token, and a `${#x}` length is not a literal either.
+    for code in [
+        "test ${x:-b} -eq 1",
+        "test -t ${x:-b}",
+        "test ${#x} -eq 1",
+        "test ${x:-b} -eq ${y:-1}",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
     Ok(())
 }
 
