@@ -144,15 +144,37 @@ impl Word {
 /// these itself, so a loop over them does not see its items.
 fn special_variable(name: &str) -> bool {
     const PREFIXES: &[&str] = &[
-        "LD_", "GLIBC_", "MALLOC_", "GCONV_", "BASH", "COMP_", "PROMPT", "PYTHON", "GIT_", "CURL_",
-        "SSL", "OPENSSL_", "SSH_", "XDG_", "GREP_", "LESS", "RES_", "HIST", "EPOCH", "RIPGREP_",
+        "LD_",
+        "GLIBC_",
+        "MALLOC_",
+        "GCONV_",
+        "BASH",
+        "COMP_",
+        "PROMPT",
+        "PYTHON",
+        "GIT_",
+        "CURL_",
+        "SSL",
+        "OPENSSL_",
+        "SSH_",
+        "XDG_",
+        "GREP_",
+        "LESS",
+        "RES_",
+        "HIST",
+        "EPOCH",
+        "RIPGREP_",
         // Runtime and tool search-path and credential families:
         // their value names a directory a runtime searches for
         // modules or a file that holds credentials, so a change
         // selects other code or another identity, as with
         // `NODE_PATH`, `PERL5LIB`, `RUBYLIB`, `CLASSPATH`,
         // `GNUPGHOME`, `KUBECONFIG` or `AWS_PROFILE`.
-        "NODE_", "PERL5", "RUBY", "JAVA_", "AWS_",
+        "NODE_",
+        "PERL5",
+        "RUBY",
+        "JAVA_",
+        "AWS_",
         // Tool families whose names select the index, registry,
         // configuration directory or plugin search path a later
         // command reads, so a change selects other code or another
@@ -160,8 +182,19 @@ fn special_variable(name: &str) -> bool {
         // `UV_INDEX_URL`, `GH_CONFIG_DIR` or `QT_PLUGIN_PATH`.
         // The prefix stops at the underscore, so plain names such
         // as `PIP`, `NPM` or `GH` stay ordinary variables.
-        "PIP_", "NPM_", "UV_", "GH_", "PYENV_", "CONDA_", "AZURE_", "KRB5_", "SUDO_", "QT_",
-        "CARGO_", "RUSTUP_", "NVM_",
+        "PIP_",
+        "NPM_",
+        "UV_",
+        "GH_",
+        "PYENV_",
+        "CONDA_",
+        "AZURE_",
+        "KRB5_",
+        "SUDO_",
+        "QT_",
+        "CARGO_",
+        "RUSTUP_",
+        "NVM_",
         // The Go family: every `GO...` name selects the build
         // cache, module proxy, toolchain root or flags a later
         // `go` command uses, so a change selects other code or
@@ -169,6 +202,24 @@ fn special_variable(name: &str) -> bool {
         // `GOFLAGS`. The bare prefix matches the `PYTHON` and
         // `RUBY` families above.
         "GO",
+        // Certificate trust anchors: their value names the CA
+        // bundle or directory a TLS client verifies a peer
+        // against, so a change selects another root of trust and
+        // lets a server present certificates the checker never
+        // saw, as with `SSL_CERT_FILE`, `SSL_CERT_DIR`,
+        // `REQUESTS_CA_BUNDLE` or `CURL_CA_BUNDLE`. The existing
+        // `SSL` and `CURL_` families cover part of this; the
+        // remaining clients need their own prefix, and
+        // `NODE_EXTRA_CA_CERTS` joins the `NODE_` family.
+        "REQUESTS_",
+        // Build-system families: their value names the tool root,
+        // generator, package index or cache a later build reads,
+        // so a change selects other code or another host, as with
+        // `CMAKE_PREFIX_PATH`, `CMAKE_GENERATOR`, `MAVEN_HOME`,
+        // `MAVEN_REPO_LOCAL`, `DOTNET_ROOT` or `DOTNET_CLI_HOME`.
+        "CMAKE_",
+        "MAVEN_",
+        "DOTNET_",
     ];
     const NAMES: &[&str] = &[
         "_",
@@ -237,6 +288,27 @@ fn special_variable(name: &str) -> bool {
         "DOCKER_CONFIG",
         "XAUTHORITY",
         "PKG_CONFIG_PATH",
+        "PKG_CONFIG_LIBDIR",
+        "PKG_CONFIG_SYSROOT_DIR",
+        // Compiler include and library search paths: their value
+        // names directories the compiler searches before the
+        // program's own, so a change selects other headers or
+        // libraries, as with `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`,
+        // `OBJC_INCLUDE_PATH` or `LIBRARY_PATH` (already above).
+        "C_INCLUDE_PATH",
+        "CPLUS_INCLUDE_PATH",
+        "OBJC_INCLUDE_PATH",
+        // Toolchain binaries and language homes: their value names
+        // the compiler or runtime a later command runs, or the
+        // root it installs under, so a change selects other code,
+        // as with `RUSTC`, `RUSTDOC`, `JAVA_HOME` or `FNM_DIR`.
+        "RUSTC",
+        "RUSTDOC",
+        "JAVA_HOME",
+        "FNM_DIR",
+        "ACLOCAL_PATH",
+        "LESSOPEN",
+        "LESSKEY",
         "MANPATH",
         "INFOPATH",
         "GOPATH",
