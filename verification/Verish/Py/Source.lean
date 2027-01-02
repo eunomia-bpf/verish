@@ -1627,6 +1627,27 @@ def stmts : Nat → Scope → List Ast → Nat → Bool → Option (Scope × Lis
       | .node .ImportFrom [.ident m, .seq names, .int 0, .int 0] _ =>
         fromImport (text m) Γ names
       | .node .Assign [.seq [.node .Name (.ident x :: _) _], v, _] _ => assign Γ n (text x) v
+      -- An item assignment `name[key] = v` on a plain data container
+      -- changes the object the name refers to, so it lowers as an
+      -- assignment of the one generic `callPure` rule over the old
+      -- value, the key and the value, exactly as an in-place mutator
+      -- does: `updateShared` gives the key's and the value's labels
+      -- to every other name of the object. The key and the value are
+      -- one inner `callPure`, so `updateShared` fires. Inside a
+      -- branch or a loop the assignment would be dropped by the
+      -- checker's `isAssign` gate, so it stays refused there, as in
+      -- the Rust frontend. A file handle, a `Path`, a module, a
+      -- nested receiver or a slice key stays refused, so no read in
+      -- the receiver or the key is dropped.
+      | .node .Assign [.seq [.node .Subscript [.node .Name (.ident x :: _) _, key, _] _], v, _] _ =>
+        if nested then none else match Γ.lookup (text x), key with
+          | some .data, .node .Slice _ _ => none
+          | some .data, _ =>
+            match expr Γ n key, expr Γ n v with
+            | some k, some val =>
+              some (Γ, [.assign (text x) (.callPure [.var (text x), .callPure [k, val]])])
+            | _, _ => none
+          | _, _ => none
       -- An annotated assignment with a value is an ordinary assignment
       -- once the annotation is a type expression; a bare annotation
       -- binds nothing. The operator is not recorded: the assignment
@@ -1645,6 +1666,18 @@ def stmts : Nat → Scope → List Ast → Nat → Bool → Option (Scope × Lis
         match expr Γ n v, ((text x, .data) :: Γ.filter fun p => p.1 != text x) with
         | some rhs, Γ' => some (Γ', [.assign (text x) (.callPure [.var (text x), rhs])])
         | _, _ => none
+      -- An augmented item assignment `name[key] op= v` decides the
+      -- container, the key and the right-hand side through the same
+      -- rule, as `name[key] = v` does, and keeps the container binding.
+      | .node .AugAssign [.node .Subscript [.node .Name (.ident x :: _) _, key, _] _, _, v] _ =>
+        if nested then none else match Γ.lookup (text x), key with
+          | some .data, .node .Slice _ _ => none
+          | some .data, _ =>
+            match expr Γ n key, expr Γ n v with
+            | some k, some val =>
+              some (Γ, [.assign (text x) (.callPure [.var (text x), .callPure [k, val]])])
+            | _, _ => none
+          | _, _ => none
       -- `del name` removes a name binding and touches no file. Drop the
       -- binding so a later use does not resolve to a stale file handle
       -- or path. `del name[key]` removes one entry from a plain data
@@ -1861,9 +1894,18 @@ def assignments : Nat → Ast → List (String × Ast × Bool)
     | .node .Assign [.seq targets, v, _] _ =>
       targets.flatMap fun t => match t with
         | .node .Name (.ident x :: _) _ => [(text x, v, true)]
+        -- `d[k] = v` makes `d` hold `k` and `v`, so both count as
+        -- parts of `d` even though the lowering records no plain
+        -- assignment for them: `updateShared` then gives a later
+        -- update of `k` or `v` to every other name of `d`.
+        | .node .Subscript [.node .Name (.ident x :: _) _, key, _] _ =>
+          [(text x, key, false), (text x, v, false)]
         | _ => ((forTargetNames t).getD []).map (·, v, false)
-    | .node .AnnAssign [.node .Name (.ident x :: _) _, _, v, _] _
+    | .node .AnnAssign [.node .Name (.ident x :: _) _, _, v, _] _ => [(text x, v, true)]
     | .node .AugAssign [.node .Name (.ident x :: _) _, _, v] _ => [(text x, v, true)]
+    -- `d[k] op= v` likewise makes `d` hold `k` and `v`.
+    | .node .AugAssign [.node .Subscript [.node .Name (.ident x :: _) _, key, _] _, _, v] _ =>
+      [(text x, key, false), (text x, v, false)]
     | .node .For (target :: iter :: rest) _ =>
       ((forTargetNames target).getD []).map (·, iter, false) ++ rest.flatMap (assignments n)
     | .node .withitem_ [ctx, .node .Name (.ident x :: _) _] _ => [(text x, ctx, false)]

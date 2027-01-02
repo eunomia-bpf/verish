@@ -1143,6 +1143,21 @@ private def rejects (src : String) : Bool := (translate src).isNone
   ["read w/a", "flow w/a __stdout__"]
 #guard accepts "x = open('a').read()\nl = [1]\np = []\np.append(l)\nl.append(x)\nprint('b')"
   ["read w/a"]
+-- An item assignment `d[k] = v` makes `d` hold `k` and `v`, so a
+-- later update of either reaches every other name of `d`.
+#guard accepts "x = open('a').read()\nd = {}\nm = d\nm['a'] = x\nprint(d)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nd = {}\nm = d\nm[x] = 1\nprint(d)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nl = [1]\nd = {}\nd['a'] = l\nl.append(x)\nprint(d)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nl = [1]\nd = {}\nd['a'] = l\nl[0] += x\nprint(d)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nl = [1]\nd = {}\nd['a'] = l\nm = d['a']\nm.append(x)\nprint(l)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard rejects "d = {}\nif True:\n    d['a'] = 1"
+#guard rejects "from pathlib import Path\np = Path('d')\np[0] = 1"
+#guard rejects "d = {}\nd[1:2] = 1"
 
 -- Closed files, syntax errors and non-ASCII source.
 #guard rejects "with open('a') as f:\n    pass\nf.read()"
