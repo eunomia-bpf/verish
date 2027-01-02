@@ -2018,56 +2018,84 @@ theorem cmdEvents_read_bad_name :
   simp [cmdEvents, toolOptionsOk, readOk, isName]
 
 theorem cmdEvents_decl_no_events :
-    cmdEvents ["w"] "declare" ["-i", "count=3"] = some [] := by
-  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, declOk, isName, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
+    cmdEvents ["w"] "declare" ["-i", "count=3"] = some [] :=
+  by decide +kernel
 
 theorem cmdEvents_decl_bare_name :
-    cmdEvents ["w"] "export" ["EDITOR"] = some [] := by
-  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, declOk, isName, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
+    cmdEvents ["w"] "export" ["EDITOR"] = some [] := 
+  by decide +kernel
 
 theorem cmdEvents_decl_cluster :
-    cmdEvents ["w"] "readonly" ["-r", "FLAG"] = some [] := by
-  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, declOk, isName, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
+    cmdEvents ["w"] "readonly" ["-r", "FLAG"] = some [] := 
+  by decide +kernel
 
 theorem cmdEvents_decl_local_no_events :
-    cmdEvents ["w"] "local" ["-a", "items"] = some [] := by
-  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, declOk, isName, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
+    cmdEvents ["w"] "local" ["-a", "items"] = some [] := 
+  by decide +kernel
 
 theorem cmdEvents_decl_typeset_no_events :
-    cmdEvents ["w"] "typeset" ["-x", "name=value"] = some [] := by
-  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, declOk, isName, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
+    cmdEvents ["w"] "typeset" ["-x", "name=value"] = some [] := 
+  by decide +kernel
 
-theorem cmdEvents_decl_listing_flag :
-    cmdEvents ["w"] "declare" ["-p", "count"] = none := by
-  simp [cmdEvents, toolOptionsOk, declOk]
+theorem cmdEvents_decl_listing_no_args :
+    cmdEvents ["w"] "declare" ["-p"] = some [] := 
+  by decide +kernel
 
-theorem cmdEvents_decl_function_flag :
-    cmdEvents ["w"] "declare" ["-f", "f"] = none := by
-  simp [cmdEvents, toolOptionsOk, declOk]
+theorem cmdEvents_decl_listing_name :
+    cmdEvents ["w"] "declare" ["-p", "count"] = some [] := 
+  by decide +kernel
+
+theorem cmdEvents_decl_listing_cluster :
+    cmdEvents ["w"] "declare" ["-ip", "count"] = some [] := 
+  by decide +kernel
+
+theorem cmdEvents_decl_function_listing :
+    cmdEvents ["w"] "declare" ["-f"] = some [] := 
+  by decide +kernel
+
+theorem cmdEvents_decl_function_name_listing :
+    cmdEvents ["w"] "declare" ["-F", "f"] = some [] := 
+  by decide +kernel
+
+theorem cmdEvents_decl_listing_assignment :
+    cmdEvents ["w"] "declare" ["-p", "count=3"] = none := 
+  by decide +kernel
+
+theorem cmdEvents_decl_listing_bad_name :
+    cmdEvents ["w"] "declare" ["-p", "1x"] = none := 
+  by decide +kernel
+
+theorem cmdEvents_decl_listing_subscript :
+    cmdEvents ["w"] "declare" ["-p", "arr[0]"] = none := 
+  by decide +kernel
+
+theorem cmdEvents_decl_listing_value_flag :
+    cmdEvents ["w"] "declare" ["-pu", "count"] = none := 
+  by decide +kernel
 
 theorem cmdEvents_decl_nameref_flag :
-    cmdEvents ["w"] "declare" ["-u", "other", "count"] = none := by
-  simp [cmdEvents, toolOptionsOk, declOk]
+    cmdEvents ["w"] "declare" ["-u", "other", "count"] = none := 
+  by decide +kernel
 
 theorem cmdEvents_decl_unknown_flag :
-    cmdEvents ["w"] "declare" ["-z", "count"] = none := by
-  simp [cmdEvents, toolOptionsOk, declOk]
+    cmdEvents ["w"] "declare" ["-z", "count"] = none := 
+  by decide +kernel
 
 theorem cmdEvents_decl_subscript :
-    cmdEvents ["w"] "declare" ["arr[0]=1"] = none := by
-  simp [cmdEvents, toolOptionsOk, declOk, isName]
+    cmdEvents ["w"] "declare" ["arr[0]=1"] = none := 
+  by decide +kernel
 
 theorem cmdEvents_decl_bad_name :
-    cmdEvents ["w"] "declare" ["1x"] = none := by
-  simp [cmdEvents, toolOptionsOk, declOk, isName]
+    cmdEvents ["w"] "declare" ["1x"] = none := 
+  by decide +kernel
 
 theorem cmdEvents_decl_no_args :
-    cmdEvents ["w"] "declare" [] = none := by
-  simp [cmdEvents, toolOptionsOk, declOk]
+    cmdEvents ["w"] "declare" [] = none := 
+  by decide +kernel
 
 theorem cmdEvents_decl_flag_only :
-    cmdEvents ["w"] "export" ["-r"] = none := by
-  simp [cmdEvents, toolOptionsOk, declOk]
+    cmdEvents ["w"] "export" ["-r"] = none := 
+  by decide +kernel
 
 theorem cmdEvents_mapfile_no_events :
     cmdEvents ["w"] "mapfile" ["-t", "lines"] = some [] := by

@@ -128,6 +128,42 @@ fn mapfile_ok(args: &[Word]) -> Result<()> {
 /// (`arr[0]` is not an identifier and has no literal `=` head).
 fn decl_ok(args: &[Word]) -> Result<()> {
     ensure!(!args.is_empty(), "unsupported declaration arguments");
+    // A listing cluster in the leading `-` flags switches the whole
+    // invocation to the print-only form.
+    let mut listing = false;
+    let mut scan = args;
+    while let Some(word) = scan.first() {
+        let flag = word.literal()?;
+        if !flag.starts_with('-') || flag == "-" || flag.starts_with('+') {
+            break;
+        }
+        if flag[1..].chars().any(|c| ['p', 'P', 'f', 'F'].contains(&c)) {
+            listing = true;
+        }
+        scan = &scan[1..];
+    }
+    if listing {
+        let mut rest = args;
+        while let Some(word) = rest.first() {
+            let flag = word.literal()?;
+            if !flag.starts_with('-') || flag == "-" {
+                break;
+            }
+            ensure!(
+                !flag[1..].is_empty() && flag[1..].chars().all(|c| "ainrxgpPfF".contains(c)),
+                "unsupported declaration arguments"
+            );
+            rest = &rest[1..];
+        }
+        for word in rest {
+            let name = word.literal()?;
+            ensure!(
+                !name.contains('=') && super::sh_lex::identifier(name),
+                "unsupported declaration arguments"
+            );
+        }
+        return Ok(());
+    }
     let mut rest = args;
     let mut names = 0;
     while let Some(word) = rest.first() {

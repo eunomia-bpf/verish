@@ -2143,8 +2143,24 @@ impl Parser {
                 // A declaration binds these variables, which the
                 // tree still tracks for loop variables and functions,
                 // so a declaration of one of them is refused. The
-                // gate in `decl_ok` only saw the literal words.
-                if ["export", "declare", "local", "readonly", "typeset"].contains(&cmd.literal()?) {
+                // gate in `decl_ok` only saw the literal words. A
+                // listing form only prints in-memory state, so its
+                // operands bind nothing and the gate does not apply.
+                let decl_listing = args
+                    .iter()
+                    .take_while(|a| {
+                        a.literal()
+                            .is_ok_and(|w| w.starts_with('-') && w != "-" && !w.starts_with('+'))
+                    })
+                    .any(|a| {
+                        a.literal().is_ok_and(|w| {
+                            w[1..].chars().any(|c| matches!(c, 'p' | 'P' | 'f' | 'F'))
+                        })
+                    });
+                if !decl_listing
+                    && ["export", "declare", "local", "readonly", "typeset"]
+                        .contains(&cmd.literal()?)
+                {
                     for arg in &args {
                         let word = arg.literal()?;
                         if word.starts_with('-') || word.starts_with('+') {
