@@ -315,10 +315,14 @@ effects and have no native execution plan. One generic gate accepts
 valueless attribute flags (`-a`, `-i`, `-n`, `-r`, `-x`, `-g`, in
 `-`/`+` clusters, before the operands) and at least one literal
 operand that is a plain identifier or a literal `name=value` word.
-Listings (`-p`/`-P`/`-f`/`-F`), value-taking flags (`-u`, `-L`,
+The listing forms (`-p`/`-P`/`-f`/`-F`, possibly in a cluster with
+valueless attributes such as `-ip`, alone or with literal
+identifier operands) only print in-memory declarations or function
+definitions, so they report no effects either; an operand with `=`
+would bind and stays opaque. Value-taking flags (`-u`, `-L`,
 `-R`), array subscripts, dynamic words and bare invocations stay
-opaque, as do names the shell or a tool reads, loop variables and
-function names, and `local` outside a function body.
+opaque, as do binding names the shell or a tool reads, loop
+variables and function names, and `local` outside a function body.
 
 `curl` fetches only literal http(s) URLs with value-free short flags
 (`-s`, `-S`, `-k`, `-i`, `-I`, `-j`, `-v`, `-q`, `-4`, `-6`, `#`, `-N`),

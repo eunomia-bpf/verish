@@ -1110,19 +1110,42 @@ def hashArgsOk : List String → Bool
   | "-r" :: rest => hashArgsOk rest
   | a :: rest => !a.startsWith "-" && (rest.isEmpty || hashArgsOk rest)
 
+/-- Whether a declaration-flag cluster names a listing (`-p`,
+`-P`, `-f` or `-F`), possibly with valueless attributes. -/
+def declListingFlag (a : String) : Bool :=
+  match a.toList with
+  | '-' :: rest => !rest.isEmpty && rest.any (fun c => "pPfF".toList.contains c)
+  | _ => false
+
+/-- Whether a declaration-flag cluster may appear in a listing
+form: valueless attributes and listing letters only, so `-u`
+and the length-taking `-L`/`-R` stay refused. -/
+def declListingOk (a : String) : Bool :=
+  match a.toList with
+  | '-' :: rest => !rest.isEmpty && rest.all (fun c => "ainrxgpPfF".toList.contains c)
+  | _ => false
+
 /-- Declaration shape shared by `export`, `declare`, `local`,
-`readonly` and `typeset`: valueless attribute flags as single
-`-`/`+` clusters over `a`, `i`, `n`, `r`, `x` and `g`, then
-at least one operand that is a plain identifier or a literal
-`name=value` word. `-f`/`-F` and `-p`/`-P` list functions or
-variables, `-u` names a nameref target and `-L`/`-R` take a
-length, so all stay refused, as do array subscripts and unknown
-flags. The builtin binds shell variables only, which the checker
-does not track, so it reports no events of its own. -/
+`readonly` and `typeset`. A leading `-` flag cluster naming a
+listing (`-p`, `-P`, `-f` or `-F`) switches the whole
+invocation to the print-only form: only listing clusters
+follow, and every operand is a plain identifier — a `name=value`
+word would bind, and a subscript is not a name. Otherwise,
+valueless attribute flags as single `-`/`+` clusters over `a`,
+`i`, `n`, `r`, `x` and `g` precede at least one operand that is
+a plain identifier or a literal `name=value` word. `-u` names
+a nameref target and `-L`/`-R` take a length, so all stay
+refused, as do array subscripts and unknown flags. The builtin
+binds or reports shell state only, which the checker does not
+track, so it reports no events of its own. -/
 def declOk : List String → Bool
   | [] => false
   | a :: rest =>
-    if a.startsWith "-" || a.startsWith "+" then
+    if declListingFlag a then
+      declListingOk a &&
+        (rest.dropWhile (fun w => declListingOk w)).all
+          (fun w => !w.toList.contains '=' && isName w)
+    else if a.startsWith "-" || a.startsWith "+" then
       let letters := a.toList.drop 1
       !letters.isEmpty && letters.all (fun c => "ainrxg".toList.contains c)
         && declOk rest

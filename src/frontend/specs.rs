@@ -109,16 +109,22 @@ fn mapfile_ok(args: &[Word]) -> Result<()> {
 }
 
 /// Literal declaration forms shared by `export`, `declare`, `local`,
-/// `readonly` and `typeset`: valueless attribute flags as single
-/// `-`/`+` clusters, then at least one literal operand that is a
-/// plain identifier or a literal `name=value` word. Every such
-/// builtin binds shell variables only and opens no file, so it
-/// reports no effects of its own. A flag that names a listing or a
-/// value (`-p`, `-P`, `-f`, `-F`, `-u` for `local`), an array
+/// `readonly` and `typeset`. A leading `-` flag cluster naming a
+/// listing (`-p`, `-P`, `-f` or `-F`, possibly with valueless
+/// attributes such as `-ip`) prints only in-memory declarations or
+/// function definitions: it opens no file and changes no state the
+/// model tracks, and its operands, when present, are plain
+/// identifiers only — a `name=value` word would bind, and a
+/// subscript is not a name. Otherwise, valueless attribute flags
+/// as single `-`/`+` clusters precede at least one literal
+/// operand that is a plain identifier or a literal `name=value`
+/// word, and the builtin binds shell variables only, which the
+/// checker does not track. Every form reports no effects of its
+/// own. A flag that names a value (`-u`, `-L`, `-R`), an array
 /// subscript, a dynamic word or an expansion stays opaque; the
-/// parser additionally refuses names the shell or a tool reads,
-/// loop variables and function names, and `local` outside a
-/// function body. The name check below refuses a subscript
+/// parser additionally refuses binding names the shell or a tool
+/// reads, loop variables and function names, and `local` outside
+/// a function body. The name check below refuses a subscript
 /// (`arr[0]` is not an identifier and has no literal `=` head).
 fn decl_ok(args: &[Word]) -> Result<()> {
     ensure!(!args.is_empty(), "unsupported declaration arguments");
@@ -128,13 +134,13 @@ fn decl_ok(args: &[Word]) -> Result<()> {
         let flag = word.literal()?;
         if flag.starts_with('-') || flag.starts_with('+') {
             // Attribute flags precede the operands, as in the
-            // checker's `declOk`.
+            // checker's `declOk`. Listing clusters were handled
+            // above, so only valueless attributes reach this gate:
+            // `-u` names a nameref target and `-L`/`-R` take a
+            // length, so none of them (or a cluster holding one)
+            // is accepted.
             ensure!(names == 0, "unsupported declaration arguments");
             let letters = flag[1..].to_string();
-            // Only valueless attributes: `-f`/`-F` and `-p`/`-P`
-            // list functions or variables, `-u` names a nameref
-            // target and `-L`/`-R` take a length, so none of them
-            // (or a cluster holding one) is accepted.
             ensure!(
                 !letters.is_empty() && letters.chars().all(|c| "ainrxg".contains(c)),
                 "unsupported declaration arguments"
