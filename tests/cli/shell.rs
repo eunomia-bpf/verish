@@ -926,6 +926,48 @@ fn file_report_tools_preserve_literal_operands() -> Result<()> {
 }
 
 #[test]
+fn jq_preserves_literal_operands() -> Result<()> {
+    let f = Fixture::new()?;
+    for (code, args) in [
+        ("jq . data", json!([{"lit": "."}, {"lit": "data"}])),
+        (
+            "jq -c '.a' data",
+            json!([{"lit": "-c"}, {"lit": ".a"}, {"lit": "data"}]),
+        ),
+        (
+            "jq -rs . a b",
+            json!([{"lit": "-rs"}, {"lit": "."}, {"lit": "a"}, {"lit": "b"}]),
+        ),
+        (
+            "jq -- . data",
+            json!([{"lit": "--"}, {"lit": "."}, {"lit": "data"}]),
+        ),
+        ("jq . -", json!([{"lit": "."}, {"lit": "-"}])),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": "jq"}), "{code}");
+        assert_eq!(tree["args"], args, "{code}");
+    }
+    // Dynamic words stay opaque in the frontend; flag-level refusals
+    // (`--arg`, `-f`, `-n`) are the checker's gate.
+    for code in ["jq . $file", "jq $filter data"] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    assert_eq!(
+        f.ast("sh", "jq --arg x 1 . data")?["op"],
+        "simple",
+        "literal flags reach the checker gate"
+    );
+    assert_eq!(
+        f.ast("sh", "jq -f prog data")?["op"],
+        "simple",
+        "literal flags reach the checker gate"
+    );
+    Ok(())
+}
+
+#[test]
 fn tee_and_touch_preserve_literal_operands() -> Result<()> {
     let f = Fixture::new()?;
     for (code, cmd, args) in [

@@ -756,7 +756,7 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         // operations, the rest read their operands. The checker gates
         // their options (`toolOptionsOk`). None has a native lowering,
         // so `run` still refuses.
-        | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" => {
+        | "basename" | "dirname" | "realpath" | "readlink" | "stat" | "file" | "jq" => {
             for a in args {
                 a.literal()?;
             }

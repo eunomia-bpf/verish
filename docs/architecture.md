@@ -369,6 +369,16 @@ checker. Each reads exactly its file operands; value-taking options
 is stdin, which names no file. Long options and unknown short options
 stay opaque. None has a native execution plan.
 
+`jq` takes only literal arguments in the frontend and is gated by
+`jqOk` in the checker. It reads exactly its file operands: valueless
+flags (`-c`, `-r`, `-s`, `-e`, clustered), one filter, then one or
+more file operands, with an optional `--` before the filter. A bare
+`-` is stdin and names no file. Value-taking and module-loading
+forms (`--arg`, `--argjson`, `--slurpfile`, `--rawfile`,
+`--from-file`, `-f`, `-L`, and any other long option) and `-n` name
+additional files or change the input model, so they stay opaque.
+The filter is never interpreted. `jq` has no native execution plan.
+
 Path and name inspection tools take only literal arguments in the
 frontend and are gated by `toolOptionsOk` in the checker. `basename`
 and `dirname` are pure string operations and report no reads;
