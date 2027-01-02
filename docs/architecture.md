@@ -221,9 +221,13 @@ and native executor do not change.
 The `test` builtin and its `[` alias accept file primaries (`-e`, `-f`,
 `-d`, `-s`, `-r`, `-w`, `-x`, `-L`, `-h`, `-O`, `-G`, `-N`, `-b`, `-c`, `-p`,
 `-S`, `-nt`, `-ot`, `-ef`), which report reads of their literal operands, and
-string, integer and `-t` primaries, which report no file reads. Logical
-operators and parentheses pass through; dangling primaries, unknown primaries,
-non-numeric `-t` operands and `[` without a closing `]` stay opaque. Neither
+string, integer and `-t` primaries, which report no file reads. An operand
+may be a literal, a variable or a parameter expansion the checker decides
+from the bound environment, including a `case` subject; a concatenation or
+glob stays opaque, and an expansion in an integer or `-t` position stays
+opaque as a variable does. Logical operators and parentheses pass through;
+dangling primaries, unknown primaries, non-numeric `-t` operands and `[`
+without a closing `]` stay opaque. Neither
 form has a native execution plan. Unquoted `[`, `]` and `!` are accepted only as
 whole words, because the shell expands a pattern such as `[s]ecret`.
 A `[[ ... ]]` condition desugars to the same `test` node, with `&&` and `||`
