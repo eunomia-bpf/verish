@@ -432,7 +432,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend" | "umask" | "ulimit"
   | "dirs"
   | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" | "trap"
-  | "alias" | "history" => []
+  | "alias" | "unalias" | "history" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -974,6 +974,17 @@ def aliasOk : List String → Bool
   | [a] => !a.isEmpty && !a.startsWith "-" && !a.contains '='
   | _ => false
 
+/-- A `unalias` form: `-a` alone clears the whole alias table, or
+one or more alias names with no `=`. `unalias` only drops entries
+from the shell's alias table, which the checker does not track,
+so it reports no events. `-v`/`--` forms, `name=value` words,
+flag-like words and dynamic words stay refused. -/
+def unaliasOk : List String → Bool
+  | ["-a"] => true
+  | a :: rest => !a.isEmpty && !a.startsWith "-" && !a.contains '=' &&
+      (rest.isEmpty || unaliasOk rest)
+  | _ => false
+
 /-- Words after `history -p`: every word must be nonempty and
 not flag-like, or it would name a different option instead. -/
 def historyArgsOk : List String → Bool
@@ -1123,6 +1134,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "fc" => fcOk args
   | "logout" => logoutOk args
   | "alias" => aliasOk args
+  | "unalias" => unaliasOk args
   | "history" => historyOk args
   | "shift" => shiftOk args
   | "type" => typeArgsOk args
@@ -1245,7 +1257,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
   | "fg" | "bg" | "suspend" | "umask" | "ulimit" | "dirs"
   | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" | "trap"
-  | "alias" | "history" => true
+  | "alias" | "unalias" | "history" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -2099,6 +2111,26 @@ theorem cmdEvents_alias_name :
 theorem cmdEvents_alias_define :
     cmdEvents ["w"] "alias" ["ll=ls -l"] = none := by
   simp [cmdEvents, toolOptionsOk, aliasOk]
+
+theorem cmdEvents_unalias_all :
+    cmdEvents ["w"] "unalias" ["-a"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, unaliasOk]
+
+theorem cmdEvents_unalias_names :
+    cmdEvents ["w"] "unalias" ["ll", "la"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, unaliasOk]
+
+theorem cmdEvents_unalias_define_word :
+    cmdEvents ["w"] "unalias" ["ll=ls -l"] = none := by
+  simp [cmdEvents, toolOptionsOk, unaliasOk]
+
+theorem cmdEvents_unalias_verbose :
+    cmdEvents ["w"] "unalias" ["-v", "ll"] = none := by
+  simp [cmdEvents, toolOptionsOk, unaliasOk]
+
+theorem cmdEvents_unalias_no_args :
+    cmdEvents ["w"] "unalias" [] = none := by
+  simp [cmdEvents, toolOptionsOk, unaliasOk]
 
 theorem cmdEvents_alias_two_names :
     cmdEvents ["w"] "alias" ["ll", "la"] = none := by
