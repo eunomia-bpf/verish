@@ -988,22 +988,27 @@ def inPlaceMutatorArity (meth : String) (args : List Ast) : Bool :=
   | "clear" | "sort" | "reverse" => args.isEmpty
   | _ => false
 
-/-- Lower a bare in-place mutator call on a plain name to the
-assignment an augmented assignment produces, or `none` for any
-other expression. The keyword list of a call is the third field
-of its `.seq` arguments; only an empty one qualifies, as in the
-Rust frontend. -/
-def inPlaceMutator (Γ : Scope) (n : Nat) :
-    Ast → Option (String × Scope × List PyStmt)
-  | .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq []] _ =>
-    if !inPlaceMutatorArity (text meth) args then none
-    else match recv with
-      | .node .Name (.ident x :: _) _ =>
-        (args.mapM (expr Γ n)).map fun as =>
-          (text x, ((text x, .data) :: Γ.filter fun p => p.1 != text x),
-            [.assign (text x) (.callPure (.var (text x) :: as))])
-      | _ => none
+/-- The variable and the arguments of an expression such as `rows.append(v)`,
+which changes the object of a variable in place. -/
+def mutatorCall : Ast → Option (String × List Ast)
+  | .node .Call [.node .Attribute (.node .Name (.ident x :: _) _ :: .ident meth :: _) _,
+      .seq args, .seq []] _ =>
+    if inPlaceMutatorArity (text meth) args then some (text x, args) else none
   | _ => none
+
+/-- Lower a mutator call to the assignment that an augmented assignment
+produces. The variable must hold a value that the program assigned: `os.remove(p)`
+deletes a file. `updateShared` needs exactly two operands, so more arguments are
+one inner `callPure`. -/
+def inPlaceMutator (Γ : Scope) (n : Nat) (e : Ast) : Option (String × Scope × List PyStmt) :=
+  match mutatorCall e with
+  | none => none
+  | some (x, args) =>
+    match Γ.lookup x, args.mapM (expr Γ n) with
+    | some .data, some es =>
+      let es := if es.length > 1 then [.callPure es] else es
+      some (x, Γ, [.assign x (.callPure (.var x :: es))])
+    | _, _ => none
 
 /-- Lower an expression evaluated for its effect. -/
 def effect (Γ : Scope) (n : Nat) (e : Ast) : Option PyExpr :=
@@ -1445,6 +1450,11 @@ def assignments : Nat → Ast → List (String × Ast × Bool)
     | .node .For (target :: iter :: rest) _ =>
       ((forTargetNames target).getD []).map (·, iter, false) ++ rest.flatMap (assignments n)
     | .node .withitem_ [ctx, .node .Name (.ident x :: _) _] _ => [(text x, ctx, false)]
+    -- `p.append(l)` makes `l` a part of `p`.
+    | .node .Expr [e] _ =>
+      match mutatorCall e with
+      | some (x, args) => args.map (x, ·, true)
+      | none => []
     | .node _ ys _ | .seq ys => ys.flatMap (assignments n)
     | _ => []
   | 0, _ => []

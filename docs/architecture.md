@@ -610,12 +610,13 @@ attributes, subscripts, lists, tuples and `|`. A bare annotation
 binds nothing and is opaque. An augmented assignment lowers through
 the one generic `call_pure` rule over the old value and the
 right-hand side, for every operator, and invalidates the name's
-binding. A bare in-place mutator statement on a plain name —
+binding. A bare in-place mutator statement on an assigned name —
 `append`, `extend`, `insert`, `add`, `discard`, `remove`, `pop`,
 `clear`, `sort`, `reverse`, `update` or `setdefault` — lowers as
 an assignment of the same rule over the old value and every
 argument, so the shared-object pass propagates the update to every
-name holding the object. A mutator in value position, with a
+name holding the object. An argument becomes a part of the container,
+so a later update of either one reaches the other. A mutator in value position, with a
 keyword, with a count outside its range, on an attribute chain, or
 inside control flow stays opaque. An `assert` decides the test and, when present, the message
 through the same rule. Python prints the message if the test fails, so

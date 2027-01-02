@@ -659,6 +659,26 @@ fn python_update_in_place_reaches_each_name_of_the_object() -> Result<()> {
             "m",
         ),
         ("l = {1}\nm = 'a'\nm = l\nm |= x\nprint(l)", "l", "m"),
+        ("l = [1]\nm = l\nm.append(x)\nprint(l)", "l", "m"),
+        ("l = [1]\nm = l\nm.insert(0, x)\nprint(l)", "l", "m"),
+        ("d = {}\nm = d\nm.setdefault(1, x)\nprint(d)", "d", "m"),
+        // `p` has `l`.
+        (
+            "l = [1]\np = []\np.append(l)\nl.append(x)\nprint(p)",
+            "p",
+            "l",
+        ),
+        ("l = [1]\np = []\np.append(l)\nl += x\nprint(p)", "p", "l"),
+        (
+            "l = [1]\np = []\np.insert(0, l)\nm = p[0]\nm += x\nprint(l)",
+            "l",
+            "m",
+        ),
+        (
+            "l = [1]\nd = {}\nd.update({1: l})\nl.append(x)\nprint(d)",
+            "d",
+            "l",
+        ),
     ] {
         let stmts = f.ast("py", code)?["stmts"].clone();
         let found = stmts
@@ -5172,7 +5192,7 @@ fn python_bare_in_place_mutators_decide_through_call_pure() -> Result<()> {
         ),
         (
             r#"rows = []; rows.insert(0, open("data").read())"#,
-            json!({"e":"call_pure","args":[rows.clone(), lit_other.clone(), file.clone()]}),
+            json!({"e":"call_pure","args":[rows.clone(), {"e":"call_pure","args":[lit_other.clone(), file.clone()]}]}),
         ),
         (
             r#"tags = set(); tags.add(open("data").read())"#,
@@ -5184,7 +5204,7 @@ fn python_bare_in_place_mutators_decide_through_call_pure() -> Result<()> {
         ),
         (
             r#"d = {}; d.setdefault("k", open("data").read())"#,
-            json!({"e":"call_pure","args":[{"e":"var","name":"d"}, json!({"e":"lit_str","v":"k"}), file.clone()]}),
+            json!({"e":"call_pure","args":[{"e":"var","name":"d"}, {"e":"call_pure","args":[{"e":"lit_str","v":"k"}, file.clone()]}]}),
         ),
         (
             r#"rows = []; rows.pop(0)"#,
@@ -5213,6 +5233,8 @@ fn python_bare_in_place_mutators_decide_through_call_pure() -> Result<()> {
         r#"rows = []; rows.clear(1)"#,
         r#"d = {}; d.update(k=1)"#,
         r#"import os; os.path.append("x")"#,
+        r#"import os; os.remove("x")"#,
+        r#"rows.append(1)"#,
         r#"rows = []; rows.append(x=open("data").read())"#,
         r#"if True:
     rows.append(1)"#,

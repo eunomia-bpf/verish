@@ -1000,6 +1000,18 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "rows = []\nrows.clear(1)"
 #guard rejects "d = {}\nd.update(k=1)"
 #guard rejects "import os\nos.path.append('x')"
+#guard rejects "rows.append(1)"
+-- A module is not a container: this deletes a file.
+#guard accepts "import os\nos.remove('a')" ["delete w/a"]
+-- The update reaches each name of the object, and `p` has `l`.
+#guard accepts "x = open('a').read()\nl = [1]\nm = l\nm.insert(0, x)\nprint(l)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nl = [1]\np = []\np.append(l)\nl.append(x)\nprint(p)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nl = [1]\nd = {}\nd.setdefault('k', l)\nl += [x]\nprint(d)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nl = [1]\np = []\np.append(l)\nl.append(x)\nprint('b')"
+  ["read w/a"]
 
 -- Closed files, syntax errors and non-ASCII source.
 #guard rejects "with open('a') as f:\n    pass\nf.read()"
