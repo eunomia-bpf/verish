@@ -519,6 +519,16 @@ fn pushd_threads_like_cd_and_popd_stays_opaque() -> Result<()> {
     assert_eq!(tree["left"]["args"], json!([{"lit": "sub"}]));
     assert_eq!(tree["right"]["cmd"], json!({"lit": "cat"}));
     assert_ne!(f.ast("sh", "pushd sub; cat data")?["op"], "opaque");
+    // `pushd DIR1 DIR2` pushes `DIR1` and switches to `DIR2`, so
+    // the next command is decided from `DIR2`, like `cd DIR2`.
+    let tree = f.ast("sh", "pushd first second && cat data")?;
+    assert_eq!(tree["op"], "and");
+    assert_eq!(tree["left"]["cmd"], json!({"lit": "pushd"}));
+    assert_eq!(
+        tree["left"]["args"],
+        json!([{"lit": "first"}, {"lit": "second"}])
+    );
+    assert_ne!(f.ast("sh", "pushd first second; cat data")?["op"], "opaque");
     for code in [
         // No argument duplicates the stack top, and `+N`/`-N`
         // select a stack entry by depth: neither directory is
@@ -531,8 +541,11 @@ fn pushd_threads_like_cd_and_popd_stays_opaque() -> Result<()> {
         // plain sequence does not know the directory of the next
         // command.
         "pushd ''",
-        "pushd a b",
+        "pushd '' sub",
+        "pushd sub ''",
+        "pushd a b c",
         "pushd $dir",
+        "pushd first $second",
         "pushd sub > out/log",
         "pushd sub 2>out/err",
         "pushd sub 2>&1",
