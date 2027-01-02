@@ -1780,7 +1780,9 @@ fn descriptor_numbered_redirections_keep_file_events() -> Result<()> {
     ] {
         assert_eq!(f.ast("sh", code)?["redirects"][0]["kind"], kind, "{code}");
     }
-    // Dups and closes name a descriptor, never a file.
+    // Dups and closes name a descriptor, never a file. The
+    // unnumbered forms name the default descriptor, `1` for
+    // output and `0` for input, and share the numbered dup kinds.
     for (code, kind, target) in [
         ("echo hi 3>&1", "fd_dup_out", "1"),
         ("echo hi 3>&2", "fd_dup", "2"),
@@ -1790,6 +1792,21 @@ fn descriptor_numbered_redirections_keep_file_events() -> Result<()> {
         ("echo hi 3>&-", "fd_dup", "-"),
         ("echo hi 0<&-", "fd_dup", "-"),
         ("cat 2>&2 data", "fd_dup", "2"),
+        ("echo hi >&2", "fd_dup_out", "2"),
+        ("echo hi >&1", "fd_dup_out", "1"),
+        ("echo hi >&9", "fd_dup_out", "9"),
+        ("echo hi >&-", "fd_dup", "-"),
+        ("echo hi <&3", "fd_dup", "3"),
+        ("echo hi <&0", "fd_dup", "0"),
+        ("echo hi <&1", "fd_dup", "1"),
+        ("echo hi <&9", "fd_dup", "9"),
+        ("echo hi <&-", "fd_dup", "-"),
+        ("cat a >&2 data", "fd_dup_out", "2"),
+        ("cat a <&3", "fd_dup", "3"),
+        (">&2 cat a", "fd_dup_out", "2"),
+        ("<&3 cat a", "fd_dup", "3"),
+        ("((x)) >&2", "fd_dup_out", "2"),
+        ("((x)) <&3", "fd_dup", "3"),
     ] {
         let tree = f.ast("sh", code)?;
         assert_eq!(tree["redirects"][0]["kind"], kind, "{code}");
@@ -1815,10 +1832,38 @@ fn descriptor_numbered_redirections_keep_file_events() -> Result<()> {
         "echo hi 3>&x",
         "cat 3<<<< word",
         "echo hi 3>>&1",
-        "echo hi >&2",
         "echo hi >&both",
+        "echo hi >&",
+        "echo hi >&1x",
+        "echo hi >& 2",
+        "echo hi >&2x",
+        "echo hi >&10",
+        "echo hi <&10",
+        "echo hi >&-x",
+        "echo hi <&x",
+        "echo hi <&",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // Trailing compound redirects take the same dup kinds: the
+    // compound runs, then an inert `true` carries the dup.
+    for (code, kind, target) in [
+        ("{ cat a; } >&2", "fd_dup_out", "2"),
+        ("{ cat a; } <&3", "fd_dup", "3"),
+        ("{ cat a; } >&-", "fd_dup", "-"),
+        ("{ cat a; } 3> out/log", "fd_out", "out/log"),
+        ("if cat a; then cat b; fi >&2", "fd_dup_out", "2"),
+        ("for f in a; do cat f; done >&2", "fd_dup_out", "2"),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "seq", "{code}");
+        assert_eq!(tree["right"]["cmd"], json!({"lit": "true"}), "{code}");
+        assert_eq!(tree["right"]["redirects"][0]["kind"], kind, "{code}");
+        assert_eq!(
+            tree["right"]["redirects"][0]["target"],
+            json!({"lit": target}),
+            "{code}"
+        );
     }
     Ok(())
 }
