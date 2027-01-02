@@ -162,6 +162,15 @@ fn special_variable(name: &str) -> bool {
         // as `PIP`, `NPM` or `GH` stay ordinary variables.
         "PIP_", "NPM_", "UV_", "GH_", "PYENV_", "CONDA_", "AZURE_", "KRB5_", "SUDO_", "QT_",
         "CARGO_", "RUSTUP_", "NVM_",
+        // Source-control host and credential families: their
+        // value names the API host or a credential a later
+        // client reads, so a change selects another host or
+        // another identity, as with `GITHUB_TOKEN`,
+        // `GITHUB_API_URL` or `GITLAB_TOKEN`. The prefix
+        // stops at the underscore, so plain `GITHUB` and
+        // `GITLAB` stay ordinary variables, as do names that
+        // merely share a prefix head.
+        "GITHUB_", "GITLAB_",
         // The Go family: every `GO...` name selects the build
         // cache, module proxy, toolchain root or flags a later
         // `go` command uses, so a change selects other code or
@@ -249,6 +258,12 @@ fn special_variable(name: &str) -> bool {
         "BUNDLE_PATH",
         "BUNDLE_GEMFILE",
         "BROWSER",
+        // Configuration files that a downloader or a version
+        // control tool reads, so a change makes a later
+        // command use another configuration file, as with
+        // `WGETRC` or `HGRCPATH`.
+        "WGETRC",
+        "HGRCPATH",
         "TERMINAL",
         "PAGER",
         "EDITOR",
