@@ -1,5 +1,21 @@
 # proofbox development guide
 
+## Issue Self-Claiming, Task Splitting & Maintainer Coordination
+
+Use standardized labels: `priority:p0`/`p1`/`p2`, `complexity:core`/`high`/`medium`/`low`, `status:ready`, and `status:in-progress`.
+
+Claim work locklessly through GitHub Issues: move `status:ready` to `status:in-progress`, post a claim comment, and work in `p0` -> `p1` -> `p2` order.
+
+Routine and general contributors prioritize `complexity:low` and `complexity:medium` issues: well-scoped proofs, helper lemmas, decomposed subtasks, upstream library integrations, tests, docs, and hygiene.
+
+When no `low`/`medium` issue is ready, claim one well-scoped slice of a `complexity:high` issue; leave un-decomposed `complexity:core` issues to lead maintainers, and yield cleanly if reassigned.
+
+Lead maintainers proactively decompose `complexity:core` and `complexity:high` issues into clean, non-overlapping `complexity:medium`/`low` `status:ready` sub-issues.
+
+Lead maintainers may inspect in-progress branches and PRs at any time, take over or reassign stalled or substandard tasks, and supersede drafts while preserving all historical records and logs.
+
+Preserve existing constraints: no PCC terminology, no `env_clear()` or feature shrinking, raw datasets preserved, and zero `sorry`.
+
 Run commands from the checkout root on Linux. Use stable Rust with Clippy
 and rustfmt, Python 3.11+, a C11 compiler, Make and elan. Lake selects the
 pinned toolchain in each package. Install strace for process observations.
