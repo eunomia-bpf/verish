@@ -153,6 +153,22 @@ fn special_variable(name: &str) -> bool {
         // `NODE_PATH`, `PERL5LIB`, `RUBYLIB`, `CLASSPATH`,
         // `GNUPGHOME`, `KUBECONFIG` or `AWS_PROFILE`.
         "NODE_", "PERL5", "RUBY", "JAVA_", "AWS_",
+        // Tool families whose names select the index, registry,
+        // configuration directory or plugin search path a later
+        // command reads, so a change selects other code or another
+        // host, as with `PIP_INDEX_URL`, `NPM_CONFIG_PREFIX`,
+        // `UV_INDEX_URL`, `GH_CONFIG_DIR` or `QT_PLUGIN_PATH`.
+        // The prefix stops at the underscore, so plain names such
+        // as `PIP`, `NPM` or `GH` stay ordinary variables.
+        "PIP_", "NPM_", "UV_", "GH_", "PYENV_", "CONDA_", "AZURE_", "KRB5_", "SUDO_", "QT_",
+        "CARGO_", "RUSTUP_", "NVM_",
+        // The Go family: every `GO...` name selects the build
+        // cache, module proxy, toolchain root or flags a later
+        // `go` command uses, so a change selects other code or
+        // another host, as with `GOCACHE`, `GOPROXY`, `GOROOT` or
+        // `GOFLAGS`. The bare prefix matches the `PYTHON` and
+        // `RUBY` families above.
+        "GO",
     ];
     const NAMES: &[&str] = &[
         "_",
