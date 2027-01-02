@@ -1580,7 +1580,10 @@ pub(super) fn name(expr: &Expr) -> Result<&str> {
 /// so a count outside it and keyword forms stay opaque.
 fn value_only_arity(name: &str) -> Option<(usize, usize)> {
     Some(match name {
-        "pow" | "divmod" | "isinstance" | "issubclass" => (2, 3),
+        "pow" | "isinstance" | "issubclass" => (2, 3),
+        // `divmod` takes exactly two arguments; a third is a
+        // type error in Python, not a modulus form as with `pow`.
+        "divmod" => (2, 2),
         "hasattr" => (2, 2),
         // The three-argument form carries a default value, which
         // decides through the same rule as the other arguments.
