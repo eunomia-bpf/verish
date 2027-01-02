@@ -1806,8 +1806,36 @@ fn descriptor_numbered_redirections_keep_file_events() -> Result<()> {
     ] {
         assert_eq!(f.ast("sh", code)?["redirects"][0]["kind"], kind, "{code}");
     }
+    // The unnumbered forms name the same dups as `1>&M` and `0<&M`.
+    for (code, kind, target) in [
+        ("echo hi >&2", "fd_dup_out", "2"),
+        ("echo hi >&1", "fd_dup_out", "1"),
+        ("echo hi >&-", "fd_dup", "-"),
+        ("cat a <&3", "fd_dup", "3"),
+        ("cat a <&1", "fd_dup", "1"),
+        ("cat a <&-", "fd_dup", "-"),
+        ("echo hi >&2 > out/log", "fd_dup_out", "2"),
+        ("((x)) >&2", "fd_dup_out", "2"),
+        ("((x)) <&3", "fd_dup", "3"),
+        ("{ cat a; } >&2", "fd_dup_out", "2"),
+        ("(cat a) <&3", "fd_dup", "3"),
+    ] {
+        let tree = f.ast("sh", code)?;
+        let redirects = match tree["op"].as_str() {
+            Some("simple") => &tree["redirects"],
+            Some("seq") => &tree["right"]["redirects"],
+            _ => panic!("{code} is not simple or seq: {tree}"),
+        };
+        assert_eq!(redirects[0]["kind"], kind, "{code}");
+        assert_eq!(redirects[0]["target"], json!({"lit": target}), "{code}");
+    }
+    // A dup after a file redirect keeps its position in the list.
+    let tree = f.ast("sh", "echo hi > out/log >&2")?;
+    assert_eq!(tree["redirects"][1]["kind"], "fd_dup_out");
+    assert_eq!(tree["redirects"][1]["target"], json!({"lit": "2"}));
     // A descriptor over 9, a bad dup, a fourth `<`, or a dup after
-    // `>>` stays opaque, as does a dup into a name.
+    // `>>` stays opaque, as does a dup into a name, a multi-digit
+    // target, or a target glued to more text.
     for code in [
         "cat 10> out/log data",
         "echo hi 2>&out",
@@ -1815,8 +1843,14 @@ fn descriptor_numbered_redirections_keep_file_events() -> Result<()> {
         "echo hi 3>&x",
         "cat 3<<<< word",
         "echo hi 3>>&1",
-        "echo hi >&2",
         "echo hi >&both",
+        "echo hi >&",
+        "echo hi >&10",
+        "echo hi >&2x",
+        "cat a <&",
+        "cat a <&x",
+        "cat a <&10",
+        "{ cat a; } >&both",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }

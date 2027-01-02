@@ -1270,6 +1270,20 @@ impl Parser {
     fn trailing_redirects(&mut self) -> Result<Vec<Redir>> {
         let mut redirects = Vec::new();
         while let Some(token) = self.tokens.front() {
+            // Descriptor-numbered dups share the one fd rule, so a
+            // compound tail sees `>&2` exactly as `1>&2`.
+            if let Token::Op(op) = token
+                && op.starts_with("fd:")
+            {
+                let (kind, target) = self.take_redirect()?;
+                ensure!(
+                    !kind.starts_with("err_")
+                        || !redirects.iter().any(|r: &Redir| r.kind.starts_with("err_")),
+                    "duplicate stderr redirection"
+                );
+                redirects.push(Redir { kind, target });
+                continue;
+            }
             let kind = match token {
                 Token::Op("<") => "in",
                 Token::Op("herestring") => "herestring",
