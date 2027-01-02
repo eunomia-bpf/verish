@@ -770,6 +770,7 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "print(pow(open('a').read()))"
 #guard rejects "print(pow(open('a').read(), 2, 3, 4))"
 #guard rejects "print(divmod(open('a').read()))"
+#guard rejects "print(divmod(open('a').read(), 2, 7))"
 #guard rejects "print(round(open('a').read(), 2, 3))"
 #guard rejects "print(pow(open('a').read(), 2, mod=3))"
 -- Keyword-only value arguments decide through the one generic

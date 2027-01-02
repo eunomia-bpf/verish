@@ -4239,6 +4239,7 @@ fn python_multi_argument_value_only_builtins_decide_every_argument() -> Result<(
         r#"print(pow(open("a").read()))"#,
         r#"print(pow(open("a").read(), 2, 3, 4))"#,
         r#"print(divmod(open("a").read()))"#,
+        r#"print(divmod(open("a").read(), 2, 7))"#,
         r#"print(round(open("a").read(), 2, 3))"#,
         r#"print(pow(open("a").read(), 2, mod=3))"#,
         r#"print(enumerate())"#,

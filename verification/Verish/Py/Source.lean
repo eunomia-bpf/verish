@@ -135,7 +135,10 @@ generic `callPure` rule over every argument, exactly as the
 single-argument forms do; the range is the only per-name fact,
 so a count outside it and keyword forms stay refused. -/
 def valueOnlyArity : String → Option (Nat × Nat)
-  | "pow" | "divmod" | "isinstance" | "issubclass" => some (2, 3)
+  | "pow" | "isinstance" | "issubclass" => some (2, 3)
+  -- `divmod` takes exactly two arguments; a third is a type error
+  -- in Python, not a modulus form as with `pow`.
+  | "divmod" => some (2, 2)
   | "hasattr" => some (2, 2)
   -- The three-argument form carries a default value, which
   -- decides through the same rule as the other arguments.
