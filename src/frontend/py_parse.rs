@@ -2042,11 +2042,15 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
         // `del name` removes a name binding; it touches no file. Drop
         // the binding so a later use of the name does not resolve to a
         // stale file handle or path. `del name[key]` removes one entry
-        // from a plain data container: the key is evaluated, so it
-        // decides through the one generic `call_pure` rule and the
-        // container binding is kept. A file handle, a `Path`, a module
-        // or a nested receiver, or a slice key, stays opaque, so no
-        // read in the receiver or the key is dropped.
+        // from a plain data container, so it changes the object the
+        // name refers to: lower it as an assignment of the one generic
+        // `call_pure` rule over the old value and the key, exactly as
+        // an in-place mutator does, so `update_shared` gives the key's
+        // label to every other name of the object. A `del` inside
+        // control flow stays opaque with the other assignments. A file
+        // handle, a `Path`, a module or a nested receiver, or a slice
+        // key, stays opaque, so no read in the receiver or the key is
+        // dropped.
         Stmt::Delete(s) => {
             let [target] = s.targets.as_slice() else {
                 bail!("multiple delete targets")
@@ -2063,14 +2067,11 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
                     "delete with a slice key"
                 );
                 let key = value(bindings, &sub.slice)?;
-                return Ok(Statement::Expr {
+                let name = container.id.to_string();
+                return Ok(Statement::Assign {
+                    var: name.clone(),
                     expr: Value::CallPure {
-                        args: vec![
-                            Value::Var {
-                                name: container.id.to_string(),
-                            },
-                            key,
-                        ],
+                        args: vec![Value::Var { name }, key],
                     },
                 });
             }
