@@ -631,8 +631,12 @@ inside control flow stays opaque. An `assert` decides the test and, when present
 through the same rule. Python prints the message if the test fails, so
 the message also flows to standard output. `del name` drops the name's binding so a later
 use cannot resolve to a stale handle or path, and touches no file.
-Assignments, augmented assignments and `del` inside control flow, and
-`del` through a container, stay opaque. A `raise` decides its exception
+`del name[key]` on a plain data container lowers as an assignment of
+the same rule over the old value and the key, so the shared-object
+pass propagates the key's label to every name of the object.
+Assignments, augmented assignments and `del` inside control flow,
+and `del` through a file handle, a `Path`, a module, a nested
+receiver or a slice key, stay opaque. A `raise` decides its exception
 and cause, in that order, through the same generic rule, and both flow
 to standard output, because Python prints an exception that nothing
 catches. A call of a built-in exception, such as `ValueError(…)`, is a

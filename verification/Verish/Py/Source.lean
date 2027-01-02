@@ -1432,19 +1432,27 @@ def stmts : Nat → Scope → List Ast → Nat → Bool → Option (Scope × Lis
       -- `del name` removes a name binding and touches no file. Drop the
       -- binding so a later use does not resolve to a stale file handle
       -- or path. `del name[key]` removes one entry from a plain data
-      -- container: the key is evaluated, so it decides through the one
-      -- generic `callPure` rule and the container binding is kept. A
-      -- file handle, a `Path`, a module or a nested receiver, or a
-      -- slice key, stays refused, so no read in the receiver or the
-      -- key is dropped.
+      -- container, so it changes the object the name refers to: lower
+      -- it as an assignment of the one generic `callPure` rule over
+      -- the old value and the key, exactly as an in-place mutator
+      -- does, so `updateShared` gives the key's label to every other
+      -- name of the object. A `del` inside a branch or a loop lowers
+      -- as an assignment there, which the checker's `isAssign` gate
+      -- drops, so it is refused below, as the Rust frontend's `branch`
+      -- gate does. A file handle, a `Path`, a module or a nested
+      -- receiver, or a slice key, stays refused, so no read in the
+      -- receiver or the key is dropped.
       | .node .Delete [.seq [.node .Name (.ident x :: _) _]] _ =>
-        some (Γ.filter fun p => p.1 != text x, [.expr .litOther])
+        if nested then none
+        else some (Γ.filter fun p => p.1 != text x, [.expr .litOther])
       | .node .Delete [.seq [.node .Subscript [.node .Name (.ident x :: _) _, key, _] _]] _ =>
-        match Γ.lookup (text x), key with
-        | some .data, .node .Slice _ _ => none
-        | some .data, _ =>
-          (expr Γ n key).map fun k => (Γ, [.expr (.callPure [.var (text x), k])])
-        | _, _ => none
+        if nested then none
+        else match Γ.lookup (text x), key with
+          | some .data, .node .Slice _ _ => none
+          | some .data, _ =>
+            (expr Γ n key).map fun k =>
+              (Γ, [.assign (text x) (.callPure [.var (text x), k])])
+          | _, _ => none
       -- `assert test` always evaluates the test; a message is evaluated
       -- only when the test fails. Decide both parts through the one
       -- generic `callPure` rule, the same over-approximation as the

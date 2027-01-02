@@ -3782,19 +3782,28 @@ fn assert_annotated_augmented_and_delete_decide_generic_shapes() -> Result<()> {
     assert_eq!(tree["stmts"].as_array().map(Vec::len), Some(1));
     let tree = f.ast("py", r#"f = open("data"); del f"#)?;
     assert_eq!(tree["stmts"][1]["op"], "expr");
-    // `del name[key]` on a plain data container decides the key
-    // through the one generic `call_pure` rule and keeps the
-    // container binding, so a later use still resolves to it.
+    // `del name[key]` on a plain data container lowers as an
+    // assignment of the one generic `call_pure` rule over the old
+    // value and the key, so the key's label reaches a later use of
+    // the container and `update_shared` gives it to every other
+    // name of the object.
     let tree = f.ast("py", r#"d = {}; del d[open("data").read()]; print(d)"#)?;
     assert_eq!(
         tree["stmts"][1],
-        json!({"op":"expr","expr":pure(json!([
+        json!({"op":"assign","var":"d","expr":pure(json!([
             {"e":"var","name":"d"}, file.clone()
         ]))})
     );
     assert_eq!(
         tree["stmts"][2]["expr"],
         json!({"e":"stdout","val":{"e":"var","name":"d"}})
+    );
+    let tree = f.ast("py", "l = [0, 1, 2]\nm = l\ndel l[int(x)]\nprint(m)")?;
+    assert!(
+        tree["stmts"].as_array().is_some_and(|stmts| stmts
+            .contains(&json!({"op":"assign","var":"m","expr":pure(json!([
+            {"e":"var","name":"m"}, {"e":"var","name":"l"}]))}))),
+        "{tree}"
     );
     // Refusals: tuple targets, bare annotations, non-name targets,
     // assignments inside control flow, and deletes through a file
@@ -3811,6 +3820,9 @@ fn assert_annotated_augmented_and_delete_decide_generic_shapes() -> Result<()> {
         "d = {}; del d['a']['b']",
         "d = {}; del d[1:2]",
         "del x, y",
+        "d = {}\nif True:\n    del d['k']",
+        "d = {}\nfor i in [1]:\n    del d['k']",
+        "d = {}\nif True:\n    del d",
     ] {
         let tree = f.ast("py", code)?;
         assert!(

@@ -535,16 +535,29 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "p = 'a'\ndel p\nprint(open(p).read())"
 #guard accepts "del p\np = open('a')\nprint(p.read())"
   ["read w/a", "read w/a", "flow w/a __stdout__"]
--- `del name[key]` on a plain data container decides the key
--- through the generic `callPure` rule and keeps the container
--- binding; a file handle, a `Path`, a module, a nested receiver
--- or a slice key stays refused.
-#guard accepts "d = {}\ndel d[open('a').read()]\nprint(d)" ["read w/a"]
+-- `del name[key]` on a plain data container lowers as an assignment
+-- of the generic `callPure` rule over the old value and the key, so
+-- the key's label reaches every later use of the container, and
+-- every other name of the object. A file handle, a `Path`, a
+-- module, a nested receiver or a slice key stays refused, and a
+-- `del` inside a branch or a loop stays refused as an assignment
+-- would be.
+#guard accepts "d = {}\ndel d[open('a').read()]\nprint(d)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nl = [0, 1, 2]\nm = l\ndel l[int(x)]\nprint(m)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nl = [0, 1, 2]\ndel l[int(x)]\nprint(l)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "d = {}\ndel d['k']\nprint(d)" []
 #guard rejects "f = open('a')\ndel f['k']"
 #guard rejects "from pathlib import Path\np = Path('d')\ndel p['k']"
 #guard rejects "import os\ndel os['k']"
 #guard rejects "d = {}\ndel d['a']['b']"
 #guard rejects "d = {}\ndel d[1:2]"
+#guard rejects "if True:\n    d = {}\n    del d['k']"
+#guard rejects "d = {}\nfor i in [1]:\n    del d['k']"
+#guard rejects "d = {}\nif True:\n    del d['k']"
+#guard rejects "d = {}\nif True:\n    del d"
 #guard accepts "assert open('a').read()\nprint(open('b').read())"
   ["read w/a", "read w/b", "flow w/b __stdout__"]
 #guard accepts "assert True, open('a').read()" ["read w/a", "flow w/a __stdout__"]
