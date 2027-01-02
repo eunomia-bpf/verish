@@ -1321,6 +1321,11 @@ fn python_function_definitions_refuse_non_single_return_shapes() -> Result<()> {
         "def one(p): return 1\nfor one in [\"a\"]:\n    print(one)",
         "def one(p): return 1\nwith open(\"data\") as one:\n    print(one.read())",
         "def one(p): return 1\nmatch 1:\n    case 1:\n        for one in [\"a\"]:\n            print(one)",
+        // An import binds the name, so a later call expands the
+        // import, not the definition.
+        "def remove(a): return a\nfrom os import remove\nremove('data')",
+        "def rm(a): return a\nfrom os import remove as rm\nrm('data')",
+        "def remove(a): return a\nimport os as remove\nremove('data')",
     ] {
         let reason = f.ast("py", code)?["stmts"][0]["reason"].clone();
         assert!(
