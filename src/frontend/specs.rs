@@ -670,6 +670,17 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
             times_ok(args)?;
             return Ok(None);
         }
+        // `compgen` lists names the shell already knows from
+        // in-memory tables only: `-a` aliases, `-e` exported
+        // variables, `-k` keywords, `-s` settable variables and
+        // `-v` variables, with at most one literal prefix word.
+        // The filesystem, command-search, user-database,
+        // host-table, callback, glob and word-list forms stay
+        // opaque. It is analysis-only and has no native lowering.
+        "compgen" => {
+            compgen_ok(args)?;
+            return Ok(None);
+        }
         // `alias` (no argument, `-p` or one name) and `history`
         // (no argument, one count or `-p` words) only report the
         // alias table and the in-memory history list; neither

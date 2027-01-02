@@ -450,7 +450,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend" | "umask" | "ulimit"
   | "dirs"
   | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" | "trap"
-  | "alias" | "unalias" | "history" | "times" | "getopts" => []
+  | "alias" | "unalias" | "history" | "times" | "getopts" | "compgen" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -1101,6 +1101,25 @@ def typeArgsOk : List String → Bool
         && typeArgsOk rest
     else rest.isEmpty || typeArgsOk rest
 
+/-- `compgen` lists names the shell already knows from in-memory
+tables. `-a` (aliases), `-e` (exported variables), `-k`
+(keywords), `-s` (settable variables) and `-v` (variables) read
+no file, bind nothing and run nothing, so they report no events,
+with at most one literal prefix word. `-c` and `-f` scan the
+search path and the filesystem, `-d` reads the user database,
+`-u` the host table, `-A` combines file and name sources, and
+`-C`, `-F`, `-G`, `-W`, `-X`, `-o` and `-p` take or run a
+callback, a glob, a word list or an option string, so all stay
+refused, as do clusters, extra operands and dynamic words. -/
+def compgenOk : List String → Bool
+  | [] => true
+  | a :: rest =>
+    match a.toList with
+    | '-' :: [c] =>
+      (c == 'a' || c == 'e' || c == 'k' || c == 's' || c == 'v')
+        && (rest.isEmpty || (rest.length == 1 && !rest[0]!.startsWith "-"))
+    | _ => false
+
 /-- `dirs` with no argument lists the directory stack, and `-v`
 (numbered) and `-l` (long form), in any cluster such as `-vl`,
 only change how the stack is printed: neither opens a file nor
@@ -1178,6 +1197,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "fc" => fcOk args
   | "logout" => logoutOk args
   | "alias" => aliasOk args
+  | "compgen" => compgenOk args
   | "getopts" => getoptsOk args
   | "times" => timesOk args
   | "unalias" => unaliasOk args
@@ -1303,7 +1323,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
   | "fg" | "bg" | "suspend" | "umask" | "ulimit" | "dirs"
   | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" | "trap"
-  | "alias" | "unalias" | "history" | "times" | "getopts" => true
+  | "alias" | "unalias" | "history" | "times" | "getopts" | "compgen" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
