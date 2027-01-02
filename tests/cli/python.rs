@@ -5311,3 +5311,91 @@ fn python_bare_in_place_mutators_decide_through_call_pure() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn python_numeric_value_methods_decide_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let read = json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": "data"}});
+    let read_b = json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": "b"}});
+    let lit = |v: &str| json!({"e": "lit_str", "v": v});
+    let other = json!({"e": "lit_other"});
+    let n = json!({"e": "var", "name": "n"});
+    let x = json!({"e": "var", "name": "x"});
+    // A numeric value method reads only the receiver value and its
+    // arguments, so every input decides through the one generic
+    // `call_pure` rule, exactly as a string method does. The
+    // shell-embedded form lowers identically.
+    let cases: &[(&str, Value)] = &[
+        (
+            r#"n = int(open("data").read()); print(n.bit_length())"#,
+            json!({"e": "call_pure", "args": [n.clone()]}),
+        ),
+        (
+            r#"n = int(open("data").read()); print(n.to_bytes(2, "big"))"#,
+            json!({"e": "call_pure", "args": [n.clone(), other.clone(), lit("big")]}),
+        ),
+        (
+            r#"n = int(open("data").read()); print(n.to_bytes(open("b").read(), "little", True))"#,
+            json!({"e": "call_pure", "args": [n.clone(), read_b.clone(), lit("little"), other.clone()]}),
+        ),
+        (
+            r#"x = float(open("data").read()); print(x.hex())"#,
+            json!({"e": "call_pure", "args": [x.clone()]}),
+        ),
+        (
+            r#"x = float(open("data").read()); print(x.is_integer())"#,
+            json!({"e": "call_pure", "args": [x.clone()]}),
+        ),
+        (
+            r#"x = float(open("data").read()); print(x.as_integer_ratio())"#,
+            json!({"e": "call_pure", "args": [x.clone()]}),
+        ),
+        (
+            r#"print(int.from_bytes(open("data").read(), "big"))"#,
+            json!({"e": "call_pure", "args": [read.clone(), lit("big")]}),
+        ),
+        (
+            r#"print(int.from_bytes(open("data").read(), "little", True))"#,
+            json!({"e": "call_pure", "args": [read.clone(), lit("little"), other.clone()]}),
+        ),
+    ];
+    for (code, expected) in cases {
+        let tree = f.ast("py", code)?;
+        // Two-statement forms print from the second statement; the
+        // bare `int.from_bytes` forms print from the first.
+        let index = if code.starts_with("print(") { 0 } else { 1 };
+        assert_eq!(
+            tree["stmts"][index]["expr"],
+            json!({"e": "stdout", "val": expected}),
+            "{code}"
+        );
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            tree,
+            "{code}"
+        );
+    }
+    // A wrong arity, a keyword, an attribute receiver, a wrong
+    // class, or a rebound class stays opaque.
+    let tree = f.ast("py", "if (255).bit_length():\n    print(1)")?;
+    assert_eq!(tree["stmts"][0]["op"], "if");
+    for code in [
+        r#"n = int(open("data").read()); print(n.bit_length(1))"#,
+        r#"n = int(open("data").read()); print(n.to_bytes(2))"#,
+        r#"n = int(open("data").read()); print(n.to_bytes(2, "big", True, 1))"#,
+        r#"n = int(open("data").read()); print(n.to_bytes(2, byteorder="big"))"#,
+        r#"x = float(open("data").read()); print(x.is_integer(1))"#,
+        r#"x = float(open("data").read()); print(x.as_integer_ratio(1))"#,
+        r#"print(int.from_bytes(open("data").read()))"#,
+        r#"print(int.from_bytes(open("data").read(), "big", True, 1))"#,
+        r#"print(int.from_bytes(b=open("data").read(), byteorder="big"))"#,
+        r#"print(float.from_bytes(open("data").read()))"#,
+        r#"int = 1; print(int.from_bytes(open("data").read(), "big"))"#,
+        r#"import os; print(os.path.to_bytes(2, "big"))"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+        assert!(tree["stmts"].get(1).is_none(), "{code}");
+    }
+    Ok(())
+}
