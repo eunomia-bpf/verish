@@ -127,6 +127,10 @@ theorem evalSh_simple_literal {env : List (String × String)} {cwd : NormPath}
           if (c == "cd" || c == "pushd") = true then
             match as, rs with
             | [d], [] => if d.isEmpty = true then none else some (joinPath cwd d, [])
+            | [d₁, d₂], [] =>
+              if (c == "pushd") = true && !d₁.isEmpty && !d₂.isEmpty then
+                some (joinPath cwd d₂, [])
+              else none
             | x, x_1 => none
           else
             match embeddedEvents cwd
@@ -182,6 +186,10 @@ theorem evalSh_assignPrefix {env : List (String × String)} {cwd : NormPath}
           if (c == "cd" || c == "pushd") = true then
             match as, rs with
             | [d], [] => if d.isEmpty = true then none else some (joinPath cwd d, [])
+            | [d₁, d₂], [] =>
+              if (c == "pushd") = true && !d₁.isEmpty && !d₂.isEmpty then
+                some (joinPath cwd d₂, [])
+              else none
             | x, x_1 => none
           else
             match embeddedEvents cwd
@@ -231,6 +239,10 @@ theorem evalSh_assignPrefix_unbound {env : List (String × String)} {cwd : NormP
           if (c == "cd" || c == "pushd") = true then
             match as, rs with
             | [d], [] => if d.isEmpty = true then none else some (joinPath cwd d, [])
+            | [d₁, d₂], [] =>
+              if (c == "pushd") = true && !d₁.isEmpty && !d₂.isEmpty then
+                some (joinPath cwd d₂, [])
+              else none
             | x, x_1 => none
           else
             match embeddedEvents cwd
