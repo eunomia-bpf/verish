@@ -806,10 +806,10 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         }
         // `test` and `[` take symbolic operands: the checker's
         // `evalWord` decides each word, so the gate only needs the
-        // word shapes (a variable is a distinct operand, a
-        // concatenation or glob is not). A `case` subject reaches
-        // this gate as such a word, and a plain `test "$f" = a`
-        // goes through the same path.
+        // word shapes (a variable or a single parameter expansion
+        // is a distinct operand, a concatenation or glob is not).
+        // A `case` subject reaches this gate as such a word, and a
+        // plain `test "$f" = a` goes through the same path.
         "test" | "[" if test::report_words(cmd, args) => return Ok(None),
         "python3" | "sed" | "awk" | "find" | "git" => (),
         _ => bail!("unsupported command"),
