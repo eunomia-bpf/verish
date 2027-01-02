@@ -725,9 +725,16 @@ fn keep_defs(stmt: &Stmt, defs: &[(String, Vec<String>, Expr)]) -> Result<()> {
                 nested.push(&handler.body);
             }
         }
+        // An import replaces a function with the local name it binds:
+        // the `as` name, else the first segment of a dotted name.
+        Stmt::Import(ast::StmtImport { names: aliases, .. })
+        | Stmt::ImportFrom(ast::StmtImportFrom { names: aliases, .. }) => {
+            names.extend(aliases.iter().map(|alias| {
+                let local = alias.asname.as_ref().unwrap_or(&alias.name);
+                local.split('.').next().unwrap_or(local).to_owned()
+            }));
+        }
         Stmt::Expr(_)
-        | Stmt::Import(_)
-        | Stmt::ImportFrom(_)
         | Stmt::Pass(_)
         | Stmt::Global(_)
         | Stmt::Break(_)
