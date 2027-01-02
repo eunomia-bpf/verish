@@ -181,6 +181,23 @@ fn special_variable(name: &str) -> bool {
         "LOCALDOMAIN",
         "NETRC",
         "MAGIC",
+        "INPUTRC",
+        "DISPLAY",
+        "VIRTUAL_ENV",
+        "NVM_DIR",
+        "CC",
+        "CXX",
+        "CFLAGS",
+        "LDFLAGS",
+        "MAKEFLAGS",
+        "CPATH",
+        "LIBRARY_PATH",
+        "PYTHONSTARTUP",
+        "BASH_ENV",
+        "PS1",
+        "PS2",
+        "PS3",
+        "PS4",
         // Runtime option variables: their value is a flag string
         // that the interpreter passes to itself, so a change can
         // preload a file or add a search path before the program
