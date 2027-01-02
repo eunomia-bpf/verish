@@ -529,6 +529,19 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
 
 #guard [("shift", []), ("shift", ["0"]), ("shift", ["1"]), ("shift", ["12"])].all
   fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+
+-- `read -p` and `-t` take a prompt and a timeout only, so they
+-- report no events; a missing value, a value-taking flag that
+-- names unmodeled state, or a dynamic word stays refused.
+#guard [("read", ["name"]), ("read", ["-r", "name"]), ("read", ["-p", "Name? ", "name"]),
+    ("read", ["-t", "5", "name"]), ("read", ["-r", "-p", "Name? ", "-t", "5", "first", "second"]),
+    ("read", ["-p", "-x", "name"])].all
+  fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+#guard [("read", []), ("read", ["-p"]), ("read", ["-t"]), ("read", ["-p", "Name? "]),
+    ("read", ["-t", "5"]), ("read", ["-a", "arr"]), ("read", ["-a", "arr", "name"]),
+    ("read", ["-d", "", "name"]), ("read", ["-n", "1", "name"]), ("read", ["-u", "3", "name"]),
+    ("read", ["-e", "name"]), ("read", ["-x", "name"]), ("read", ["1name"])].all
+  fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
 #guard [("shift", ["-1"]), ("shift", ["+1"]), ("shift", ["1x"]), ("shift", ["x"]),
     ("shift", ["1", "2"]), ("shift", ["--"]), ("shift", [""])].all
   fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone

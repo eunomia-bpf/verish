@@ -3974,17 +3974,29 @@ fn read_and_exec_bindings_and_replacement_are_analysis_only() -> Result<()> {
         "read -r x <<< line",
         "read x; echo done",
         "while read -r line < data; do echo \"$line\"; done",
+        // `-p` takes a prompt and `-t` a timeout; neither names a
+        // file, so they join the valueless flags in any order.
+        "read -p prompt x",
+        "read -t 5 x",
+        "read -r -p 'Name? ' -t 5 first second",
+        "read -p -x x",
+        "read -p prompt x < data",
+        "read -t 5 x <<< line",
     ] {
         assert_ne!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
     // Value-taking flags, unknown flags, bad names and dynamic
-    // words stay opaque.
+    // words stay opaque, as do a missing `-p` or `-t` value.
     for code in [
         "read",
-        "read -p prompt x",
+        "read -p",
+        "read -t",
+        "read -p prompt",
+        "read -t 5",
+        "read -p $prompt x",
+        "read -t $secs x",
         "read -a arr",
         "read -d '' x",
-        "read -t 5 x",
         "read -n 1 x",
         "read -u 3 x",
         "read -e x",

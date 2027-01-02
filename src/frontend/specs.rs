@@ -39,16 +39,16 @@ fn set_options(args: &[Word]) -> Result<()> {
     Ok(())
 }
 
-/// Literal `read` options and variable names: the valueless flags
-/// `-a`, `-d`, `-e`, `-n`, `-N`, `-p`, `-r`, `-s`, `-t`, `-u` take
-/// one following value except `-r` and `-s` and `-e`, and the
-/// remaining words are plain identifiers. `read` consumes stdin and
-/// binds variables, which the checker does not track, so the
-/// builtin reports no effects; a `<` redirect records the input
-/// read through the redirect rules. An `-a` array, `-d` delimiter,
-/// `-e` interactive use, `-n`/`-N` character counts, `-p` prompt,
-/// `-t` timeout, `-u` descriptor or an unknown flag names state
-/// that is not modeled here and stays opaque, as do dynamic words.
+/// Literal `read` options and variable names: `-r` and `-s` take no
+/// value, `-p` and `-t` take one value each, and the remaining words
+/// are plain identifiers. The `-p` prompt and `-t` timeout name no
+/// file, so `read` still consumes stdin and binds variables, which
+/// the checker does not track, so the builtin reports no effects; a
+/// `<` redirect records the input read through the redirect rules.
+/// An `-a` array, `-d` delimiter, `-e` interactive use, `-n`/`-N`
+/// character counts, `-u` descriptor or an unknown flag names state
+/// that is not modeled here and stays opaque, as do dynamic words
+/// and a missing `-p` or `-t` value.
 fn read_ok(args: &[Word]) -> Result<()> {
     ensure!(!args.is_empty(), "unsupported read arguments");
     let mut rest = args;
@@ -57,7 +57,16 @@ fn read_ok(args: &[Word]) -> Result<()> {
         let flag = word.literal()?;
         match flag {
             "-r" | "-s" => rest = &rest[1..],
-            "-a" | "-d" | "-e" | "-n" | "-N" | "-p" | "-t" | "-u" => {
+            "-p" | "-t" => {
+                // The value word is consumed unconditionally: it is
+                // a prompt or a timeout, never a file operand.
+                ensure!(
+                    rest.len() >= 2 && rest[1].literal().is_ok(),
+                    "unsupported read arguments"
+                );
+                rest = &rest[2..];
+            }
+            "-a" | "-d" | "-e" | "-n" | "-N" | "-u" => {
                 bail!("unsupported read arguments")
             }
             _ if flag.starts_with('-') => bail!("unsupported read arguments"),
