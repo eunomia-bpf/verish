@@ -232,7 +232,7 @@ theorem evalShCwd_extends (ast : ShAst) : ∀ {e e' : List (String × String)} {
     have word {w : Word} {s : String} (hw : evalWord e w = some s) : evalWord e' w = some s :=
       evalWord_extends h _ w s (Nat.lt_succ_self _) hw
     unfold evalShCwd at he ⊢
-    by_cases hok : procSubstOk cmd args rs envs = true
+    by_cases hok : (procSubstOk cmd args rs envs && cmdSubstOk cmd args rs) = true
     · rw [if_pos hok] at he ⊢
       split at he
       · simp at he

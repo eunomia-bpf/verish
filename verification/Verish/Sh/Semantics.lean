@@ -1547,6 +1547,94 @@ def procSubstOk (cmd : Word) (args : List Word) (redirs : List Redir)
   !isProcSubstWord cmd && !redirs.any (fun r => isProcSubstWord r.target) &&
     !envs.any (fun kv => isProcSubstWord kv.2)
 
+/-- Structural depth of a word, for bounding the placeholder scan
+below without a well-founded recursion. -/
+def wordDepth : Word → Nat
+  | .concat ws => ws.foldl (fun acc w => max acc (wordDepth w)) 0 + 1
+  | .split inner => wordDepth inner + 1
+  | .default _ _ _ repl => wordDepth repl + 1
+  | .assign _ _ repl => wordDepth repl + 1
+  | .error _ _ msg => wordDepth msg + 1
+  | .subst _ _ _ repl => wordDepth repl + 1
+  | _ => 0
+
+def hasCmdSubstFuel : Nat → Word → Bool
+  | 0, _ => false
+  | _ + 1, .lit s => s == "\x00cmdsubst"
+  | n + 1, .concat ws => ws.any (hasCmdSubstFuel n)
+  | n + 1, .split inner => hasCmdSubstFuel n inner
+  | n + 1, .default _ _ _ repl => hasCmdSubstFuel n repl
+  | n + 1, .assign _ _ repl => hasCmdSubstFuel n repl
+  | n + 1, .error _ _ msg => hasCmdSubstFuel n msg
+  | n + 1, .subst _ _ _ repl => hasCmdSubstFuel n repl
+  | _ + 1, _ => false
+
+def hasCmdSubst (w : Word) : Bool := hasCmdSubstFuel (wordDepth w + 1) w
+
+/-- Whether a command-substitution placeholder occurs in a word at
+any nesting: a whole word, inside a concatenation, a split or a
+parameter expansion. The placeholder is only ever an assignment
+value, so any occurrence is a sentinel the checker must not read
+as a file. -/
+
+theorem hasCmdSubst_lit (s : String) :
+    hasCmdSubst (.lit s) = (s == "\x00cmdsubst") := rfl
+
+theorem hasCmdSubst_lit_ne {s : String} (h : s ≠ "\x00cmdsubst") :
+    hasCmdSubst (.lit s) = false := by
+  rw [hasCmdSubst_lit]
+  cases hb : (s == "\x00cmdsubst") with
+  | false => rfl
+  | true => exact absurd (beq_iff_eq.mp hb) h
+
+theorem hasCmdSubst_lit_procsubst :
+    hasCmdSubst (.lit "\x00procsubst") = false :=
+  hasCmdSubst_lit_ne (by simp)
+
+theorem hasCmdSubst_lit_procsubstSentinel :
+    hasCmdSubst (.lit procSubstSentinel) = false := by
+  unfold procSubstSentinel
+  exact hasCmdSubst_lit_procsubst
+
+theorem hasCmdSubst_lit_cmdsubst :
+    hasCmdSubst (.lit "\x00cmdsubst") = true := by
+  rw [hasCmdSubst_lit]; rfl
+
+/-- The command-substitution placeholder gate: the placeholder may
+occur only in an assignment value, where the substituted value is
+discarded and `evalWord` decides it as ordinary literal text. In
+the command word, an argument or a redirect target it would name
+a file, so any occurrence there refuses the command, exactly as
+the frontend refuses a substitution in those positions. -/
+def cmdSubstOk (cmd : Word) (args : List Word) (redirs : List Redir) : Bool :=
+  !hasCmdSubst cmd && !args.any hasCmdSubst &&
+    !redirs.any (fun r => hasCmdSubst r.target)
+
+theorem any_lit_ne {xs : List String} (h : ∀ x ∈ xs, x ≠ "\x00cmdsubst") :
+    (xs.map Word.lit).any hasCmdSubst = false := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih => simp [hasCmdSubst_lit_ne (h x (by simp)),
+      ih (fun y hy => h y (by simp [hy]))]
+
+theorem any_lit_redir_ne {rs : List (RedirKind × String)}
+    (h : ∀ r ∈ rs, r.2 ≠ "\x00cmdsubst") :
+    (rs.map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)).any
+      (fun r => hasCmdSubst r.target) = false := by
+  induction rs with
+  | nil => rfl
+  | cons r rs ih => simp [hasCmdSubst_lit_ne (h r (by simp)),
+      ih (fun r' hr' => h r' (by simp [hr']))]
+
+theorem cmdSubstOk_of_ne {cmd : String} {args : List String}
+    {redirs : List (RedirKind × String)}
+    (hcmd : cmd ≠ "\x00cmdsubst") (hargs : ∀ a ∈ args, a ≠ "\x00cmdsubst")
+    (hredirs : ∀ r ∈ redirs, r.2 ≠ "\x00cmdsubst") :
+    cmdSubstOk (.lit cmd) (args.map .lit)
+      (redirs.map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) = true := by
+  simp [cmdSubstOk, hasCmdSubst_lit_ne hcmd, any_lit_ne hargs,
+    any_lit_redir_ne hredirs]
+
 /-- A herestring names no file: the word is inline data on stdin, so it
 adds no read and no flow source. The result is the command's own events
 plus its own reads flowing to stdout, exactly as with no redirection. -/
@@ -1637,7 +1725,7 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
     -- argument list. Outside the argument list the placeholder is
     -- refused. In the argument list it keeps its position, where
     -- the operand scans see it as a stream that names no file.
-    if procSubstOk cmd args redirs envs then
+    if procSubstOk cmd args redirs envs && cmdSubstOk cmd args redirs then
     match envs.mapM (fun kv => match evalWord env kv.2 with
       | some v => some (kv.1, v) | none => none) with
     | none => none
@@ -1779,11 +1867,57 @@ theorem evalSh_cd_refused {env : List (String × String)} {cwd : NormPath} {ast 
 -- single-literal-argument check. `pushd` also pushes the previous
 -- directory onto the stack, which no accepted command reads back:
 -- `popd` and the `+N`/`-N` stack forms stay refused.
-theorem evalShCwd_cd (cwd : NormPath) (d : String) (hd : d ≠ "") :
+theorem evalShCwd_cd (cwd : NormPath) (d : String) (hd : d ≠ "") (hph : d ≠ "\x00cmdsubst") :
     evalShCwd [] cwd (.simple (.lit "cd") [.lit d] [] [] none)
       = some (joinPath cwd d, []) := by
   unfold evalShCwd
-  simp [evalWord, hd, procSubstOk, isProcSubstWord, procSubstSentinel]
+  simp [evalWord, hd, procSubstOk, isProcSubstWord, procSubstSentinel,
+    cmdSubstOk, hasCmdSubst_lit_ne (s := "cd") (by simp),
+    hasCmdSubst_lit_ne (s := d) hph]
+
+-- A command-substitution placeholder in an assignment value is
+-- ordinary literal text: the inner program runs in the subshell
+-- before the enclosing command, and the value is discarded.
+theorem evalShCwd_cmdsubst_assignment (cwd : NormPath) :
+    evalShCwd [] cwd (.simple (.lit "true") [] [] [("x", .lit "\x00cmdsubst")] none)
+      = some (cwd, []) := by
+  unfold evalShCwd
+  have htrue : hasCmdSubst (.lit "true") = false :=
+    hasCmdSubst_lit_ne (by simp)
+  have hok : (procSubstOk (.lit "true") [] [] [("x", .lit "\x00cmdsubst")] &&
+      cmdSubstOk (.lit "true") [] []) = true := by
+    simp [procSubstOk, isProcSubstWord, procSubstSentinel, cmdSubstOk, htrue,
+      hasCmdSubst_lit_cmdsubst]
+  rw [if_pos hok]
+  have hgate : (cmdSpecOk "true" [] = true ∧ toolOptionsOk "true" [] = true) := by decide +kernel
+  have hse : simpleEvents cwd "true" [] [] = some [] := by
+    simp [simpleEvents, cmdEvents, hgate, cmdEventsList]
+  simp [evalWord, embeddedEvents, hse]
+
+-- The same placeholder as an argument or a redirect target names
+-- a file, so the command is refused.
+theorem evalShCwd_cmdsubst_argument (cwd : NormPath) :
+    evalShCwd [] cwd (.simple (.lit "cat") [.lit "\x00cmdsubst"] [] [] none) = none := by
+  unfold evalShCwd
+  have hcat : hasCmdSubst (.lit "cat") = false :=
+    hasCmdSubst_lit_ne (by simp)
+  have hph : hasCmdSubst (.lit "\x00cmdsubst") = true := by
+    rw [hasCmdSubst_lit]; rfl
+  simp only [procSubstOk, isProcSubstWord, procSubstSentinel, cmdSubstOk,
+    hcat, hph, List.any_cons, List.any_nil, Bool.not_true, Bool.and_false]
+  rfl
+
+theorem evalShCwd_cmdsubst_redirect (cwd : NormPath) :
+    evalShCwd [] cwd (.simple (.lit "true") [] [⟨.outRedir, .lit "\x00cmdsubst"⟩] [] none)
+      = none := by
+  unfold evalShCwd
+  have htrue : hasCmdSubst (.lit "true") = false :=
+    hasCmdSubst_lit_ne (by simp)
+  have hph : hasCmdSubst (.lit "\x00cmdsubst") = true := by
+    rw [hasCmdSubst_lit]; rfl
+  simp only [procSubstOk, isProcSubstWord, procSubstSentinel, cmdSubstOk,
+    htrue, hph, List.any_cons, List.any_nil, Bool.not_true, Bool.and_false]
+  rfl
 
 theorem evalShCwd_cd_no_arg (cwd : NormPath) :
     evalShCwd [] cwd (.simple (.lit "cd") [] [] [] none) = none := by
@@ -1823,11 +1957,13 @@ theorem evalShCwd_cd_redirected (cwd : NormPath) (d : String) (r : Redir) :
 -- directory: no argument, an empty directory, extra arguments or a
 -- redirection are refused, and a `+N`/`-N` stack index is refused by
 -- `cdOk`, so `evalSh` has no evaluation for it.
-theorem evalShCwd_pushd (cwd : NormPath) (d : String) (hd : d ≠ "") :
+theorem evalShCwd_pushd (cwd : NormPath) (d : String) (hd : d ≠ "") (hph : d ≠ "\x00cmdsubst") :
     evalShCwd [] cwd (.simple (.lit "pushd") [.lit d] [] [] none)
       = some (joinPath cwd d, []) := by
   unfold evalShCwd
-  simp [evalWord, hd, procSubstOk, isProcSubstWord, procSubstSentinel]
+  simp [evalWord, hd, procSubstOk, isProcSubstWord, procSubstSentinel,
+    cmdSubstOk, hasCmdSubst_lit_ne (s := "pushd") (by simp),
+    hasCmdSubst_lit_ne (s := d) hph]
 
 theorem evalShCwd_pushd_no_arg (cwd : NormPath) :
     evalShCwd [] cwd (.simple (.lit "pushd") [] [] [] none) = none := by
@@ -2655,7 +2791,14 @@ theorem evalShCwd_procsubst_sentinel (cwd : NormPath) :
     evalShCwd [] cwd (.simple (.lit "diff") [.lit procSubstSentinel, .lit "b"] [] [] none) =
       some (cwd, [.read (joinPath cwd "b"), .read (joinPath cwd "b" ++ [treeMark]),
         .flow (joinPath cwd "b") stdoutPath, .flow (joinPath cwd "b" ++ [treeMark]) stdoutPath]) := by
-  have hok : procSubstOk (.lit "diff") [.lit procSubstSentinel, .lit "b"] [] [] = true := by decide
+  have hok : (procSubstOk (.lit "diff") [.lit procSubstSentinel, .lit "b"] [] [] &&
+      cmdSubstOk (.lit "diff") [.lit procSubstSentinel, .lit "b"] []) = true := by
+    simp only [procSubstOk, cmdSubstOk, isProcSubstWord,
+      hasCmdSubst_lit_ne (s := "diff") (by simp),
+      hasCmdSubst_lit_procsubstSentinel,
+      hasCmdSubst_lit_ne (s := "b") (by simp),
+      List.any_cons, List.any_nil, Bool.not_false, Bool.and_true]
+    decide
   unfold evalShCwd
   rw [if_pos hok]
   have hdiff : diffOperands [procSubstSentinel, "b"] = [procSubstSentinel, "b"] := by decide +kernel
@@ -2675,7 +2818,9 @@ theorem evalShCwd_procsubst_sentinel (cwd : NormPath) :
 
 theorem evalShCwd_procsubst_sentinel_cmd (cwd : NormPath) :
     evalShCwd [] cwd (.simple (.lit procSubstSentinel) [.lit "b"] [] [] none) = none := by
-  have hok : ¬ procSubstOk (.lit procSubstSentinel) [.lit "b"] [] [] = true := by decide
+  have hok : ¬ ((procSubstOk (.lit procSubstSentinel) [.lit "b"] [] [] &&
+      cmdSubstOk (.lit procSubstSentinel) [.lit "b"] []) = true) := by
+    simp [procSubstOk, isProcSubstWord, procSubstSentinel]
   unfold evalShCwd
   rw [if_neg hok]
 
@@ -2687,7 +2832,14 @@ theorem evalShCwd_procsubst_pattern_position (cwd : NormPath) :
     evalShCwd [] cwd (.simple (.lit "grep") [.lit procSubstSentinel, .lit "secret"] [] [] none) =
       some (cwd, [.read (joinPath cwd "secret"),
         .flow (joinPath cwd "secret") stdoutPath]) := by
-  have hok : procSubstOk (.lit "grep") [.lit procSubstSentinel, .lit "secret"] [] [] = true := by decide
+  have hok : (procSubstOk (.lit "grep") [.lit procSubstSentinel, .lit "secret"] [] [] &&
+      cmdSubstOk (.lit "grep") [.lit procSubstSentinel, .lit "secret"] []) = true := by
+    simp only [procSubstOk, cmdSubstOk, isProcSubstWord,
+      hasCmdSubst_lit_ne (s := "grep") (by simp),
+      hasCmdSubst_lit_procsubstSentinel,
+      hasCmdSubst_lit_ne (s := "secret") (by simp),
+      List.any_cons, List.any_nil, Bool.not_false, Bool.and_true]
+    decide
   unfold evalShCwd
   rw [if_pos hok]
   have hgrep : grepFiles [procSubstSentinel, "secret"] = ["secret"] := by decide +kernel
@@ -2707,18 +2859,23 @@ theorem evalShCwd_procsubst_pattern_position (cwd : NormPath) :
 theorem evalShCwd_procsubst_sentinel_redir (cwd : NormPath) :
     evalShCwd [] cwd (.simple (.lit "cat") [] [{ kind := .outRedir, target := .lit procSubstSentinel }] [] none) =
       none := by
-  have hok : ¬ procSubstOk (.lit "cat") [] [{ kind := .outRedir, target := .lit procSubstSentinel }] [] =
-      true := by decide
+  have hok : ¬ ((procSubstOk (.lit "cat") [] [{ kind := .outRedir, target := .lit procSubstSentinel }] [] &&
+      cmdSubstOk (.lit "cat") [] [{ kind := .outRedir, target := .lit procSubstSentinel }]) = true) := by
+    simp [procSubstOk, isProcSubstWord, procSubstSentinel]
   unfold evalShCwd
   rw [if_neg hok]
 
 /-- A `cat` of one operand reads it and flows it to stdout. -/
 theorem evalShCwd_cat_one (cwd : NormPath) (f : String) (hf : f ≠ procSubstSentinel)
+    (hph : f ≠ "\x00cmdsubst")
     (hcat : cmdEvents cwd "cat" [f] = some [.read (joinPath cwd f)]) :
     evalShCwd [] cwd (.simple (.lit "cat") [.lit f] [] [] none) =
       some (cwd, [.read (joinPath cwd f), .flow (joinPath cwd f) stdoutPath]) := by
-  have hok : procSubstOk (.lit "cat") [.lit f] [] [] = true := by
-    simp [procSubstOk, isProcSubstWord, procSubstSentinel, hf]
+  have hok : (procSubstOk (.lit "cat") [.lit f] [] [] &&
+      cmdSubstOk (.lit "cat") [.lit f] []) = true := by
+    simp [procSubstOk, isProcSubstWord, procSubstSentinel, hf, cmdSubstOk,
+      hasCmdSubst_lit_ne (s := "cat") (by simp),
+      hasCmdSubst_lit_ne (s := f) hph]
   unfold evalShCwd
   rw [if_pos hok]
   simp [evalWord, hf, embeddedEvents, simpleEvents, hcat]
@@ -2727,7 +2884,12 @@ theorem evalShCwd_cat_one (cwd : NormPath) (f : String) (hf : f ≠ procSubstSen
 theorem evalShCwd_sort_out (cwd : NormPath) :
     evalShCwd [] cwd (.simple (.lit "sort") [.lit "-o", .lit "out"] [] [] none) =
       some (cwd, [.write (joinPath cwd "out")]) := by
-  have hok : procSubstOk (.lit "sort") [.lit "-o", .lit "out"] [] [] = true := by decide
+  have hok : (procSubstOk (.lit "sort") [.lit "-o", .lit "out"] [] [] &&
+      cmdSubstOk (.lit "sort") [.lit "-o", .lit "out"] []) = true := by
+    simp [procSubstOk, isProcSubstWord, procSubstSentinel, cmdSubstOk,
+      hasCmdSubst_lit_ne (s := "sort") (by simp),
+      hasCmdSubst_lit_ne (s := "-o") (by simp),
+      hasCmdSubst_lit_ne (s := "out") (by simp)]
   have hsort : sortOut ["-o", "out"] = some "out" := by decide +kernel
   unfold evalShCwd
   rw [if_pos hok]
@@ -2749,7 +2911,7 @@ theorem evalShCwd_procsubst_producer_join (cwd : NormPath) :
       filesOf, valueOk, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
   have h1 : evalShCwd [] cwd (.simple (.lit "cat") [.lit "a"] [] [] none) =
       some (cwd, [.read (joinPath cwd "a"), .flow (joinPath cwd "a") stdoutPath]) :=
-    evalShCwd_cat_one cwd "a" ha hcat
+    evalShCwd_cat_one cwd "a" ha (by simp) hcat
   have h2 : evalShCwd [] cwd (.simple (.lit "diff") [.lit procSubstSentinel, .lit "b"] [] [] none) =
       some (cwd, [.read (joinPath cwd "b"), .read (joinPath cwd "b" ++ [treeMark]),
         .flow (joinPath cwd "b") stdoutPath, .flow (joinPath cwd "b" ++ [treeMark]) stdoutPath]) :=
@@ -2771,7 +2933,7 @@ theorem evalShCwd_procsubst_consumer_join (cwd : NormPath) :
       filesOf, valueOk, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
   have h1 : evalShCwd [] cwd (.simple (.lit "cat") [.lit "data"] [] [] none) =
       some (cwd, [.read (joinPath cwd "data"), .flow (joinPath cwd "data") stdoutPath]) :=
-    evalShCwd_cat_one cwd "data" ha hcat
+    evalShCwd_cat_one cwd "data" ha (by simp) hcat
   have h2 : evalShCwd [] cwd (.simple (.lit "sort") [.lit "-o", .lit "out"] [] [] none) =
       some (cwd, [.write (joinPath cwd "out")]) := evalShCwd_sort_out cwd
   unfold evalShCwd

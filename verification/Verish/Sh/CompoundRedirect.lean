@@ -25,8 +25,10 @@ variable {env : List (String × String)} {cwd : NormPath} {l : ShAst}
 redirection list evaluates to exactly its `simpleEvents` trace. -/
 theorem evalShCwd_true_redirs {rs : List (RedirKind × String)} {se : List OsEvent}
     (hse : simpleEvents cwd "true" [] rs = some se)
-    (hok : procSubstOk (.lit "true") []
-      (rs.map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) [] = true) :
+    (hok : (procSubstOk (.lit "true") []
+      (rs.map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) [] &&
+      cmdSubstOk (.lit "true") []
+        (rs.map fun r => (⟨r.1, Word.lit r.2⟩ : Redir))) = true) :
     evalShCwd env cwd (.simple (.lit "true") []
         (rs.map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) [] none)
       = some (cwd, se) := by
@@ -48,8 +50,10 @@ theorem evalShCwd_true_redirs {rs : List (RedirKind × String)} {se : List OsEve
 
 theorem evalSh_true_redirs {rs : List (RedirKind × String)} {se : List OsEvent}
     (hse : simpleEvents cwd "true" [] rs = some se)
-    (hok : procSubstOk (.lit "true") []
-      (rs.map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) [] = true) :
+    (hok : (procSubstOk (.lit "true") []
+      (rs.map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) [] &&
+      cmdSubstOk (.lit "true") []
+        (rs.map fun r => (⟨r.1, Word.lit r.2⟩ : Redir))) = true) :
     evalSh env cwd (.simple (.lit "true") []
         (rs.map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) [] none) = some se := by
   rw [evalSh_of_cdOk (by simp [cdOk]), evalShCwd_true_redirs hse hok]
@@ -63,8 +67,10 @@ theorem evalSh_compound_redirect {rs : List (RedirKind × String)} {se : List Os
       (rs.map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) [] none)) = true)
     (hl : evalShCwd env cwd l = some (mid, t₁))
     (hse : simpleEvents mid "true" [] rs = some se)
-    (hok : procSubstOk (.lit "true") []
-      (rs.map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) [] = true) :
+    (hok : (procSubstOk (.lit "true") []
+      (rs.map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) [] &&
+      cmdSubstOk (.lit "true") []
+        (rs.map fun r => (⟨r.1, Word.lit r.2⟩ : Redir))) = true) :
     evalSh env cwd (.seq l
         (.simple (.lit "true") []
           (rs.map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) [] none))
@@ -79,7 +85,8 @@ theorem analyzeSh_compound_redirect_write (ok : cdOk (.seq l
     (hl : evalShCwd env cwd l = some (mid, t₁))
     {k : RedirKind} {path : String}
     (hk : k = .outRedir ∨ k = .append ∨ k = .errOut ∨ k = .errAppend)
-    (hn : path ≠ "/dev/null") (hpath : path ≠ procSubstSentinel) :
+    (hn : path ≠ "/dev/null") (hpath : path ≠ procSubstSentinel)
+    (hpath' : path ≠ "\x00cmdsubst") :
     EventMem (analyzeSh env cwd (.seq l
       (.simple (.lit "true") [] [⟨k, .lit path⟩] [] none)))
       (.write (joinPath mid path)) := by
@@ -90,7 +97,19 @@ theorem analyzeSh_compound_redirect_write (ok : cdOk (.seq l
     (evalSh_compound_redirect ok hl hτ
       (by
         have h1 : path ≠ procSubstSentinel := hpath
-        simp [procSubstOk, isProcSubstWord, h1, show ("true" : String) ≠ procSubstSentinel by decide])) _
+        have hcs : cmdSubstOk (.lit "true") []
+            ([(k, path)].map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) = true :=
+          cmdSubstOk_of_ne (args := ([] : List String)) (redirs := [(k, path)])
+            (show ("true" : String) ≠ "\x00cmdsubst" by decide)
+            (by simp) (fun r hr => by
+            obtain rfl : r = (k, path) := List.mem_singleton.mp hr
+            exact hpath')
+        simp only [procSubstOk, isProcSubstWord_lit,
+          show (("true" : String) == procSubstSentinel) = false from by decide,
+          show (path == procSubstSentinel) = false from by simp [h1],
+          List.map_cons, List.map_nil, List.any_cons, List.any_nil,
+          Bool.not_false, Bool.and_true, Bool.and_self]
+        exact hcs)) _
   exact List.mem_append_left _ (List.mem_append_right _ hmem)
 
 /-- A read inside the compound flows to the redirect's write in
@@ -103,7 +122,7 @@ theorem analyzeSh_compound_redirect_flow (ok : cdOk (.seq l
     {k : RedirKind} {path : String} {a : NormPath}
     (hk : k = .outRedir ∨ k = .append ∨ k = .errOut ∨ k = .errAppend)
     (hn : path ≠ "/dev/null") (hread : .read a ∈ t₁)
-    (hpath : path ≠ procSubstSentinel) :
+    (hpath : path ≠ procSubstSentinel) (hpath' : path ≠ "\x00cmdsubst") :
     EventMem (analyzeSh env cwd (.seq l
       (.simple (.lit "true") [] [⟨k, .lit path⟩] [] none)))
       (.flow a (joinPath mid path)) := by
@@ -114,7 +133,19 @@ theorem analyzeSh_compound_redirect_flow (ok : cdOk (.seq l
     (evalSh_compound_redirect ok hl hτ
       (by
         have h1 : path ≠ procSubstSentinel := hpath
-        simp [procSubstOk, isProcSubstWord, h1, show ("true" : String) ≠ procSubstSentinel by decide])) _
+        have hcs : cmdSubstOk (.lit "true") []
+            ([(k, path)].map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) = true :=
+          cmdSubstOk_of_ne (args := ([] : List String)) (redirs := [(k, path)])
+            (show ("true" : String) ≠ "\x00cmdsubst" by decide)
+            (by simp) (fun r hr => by
+            obtain rfl : r = (k, path) := List.mem_singleton.mp hr
+            exact hpath')
+        simp only [procSubstOk, isProcSubstWord_lit,
+          show (("true" : String) == procSubstSentinel) = false from by decide,
+          show (path == procSubstSentinel) = false from by simp [h1],
+          List.map_cons, List.map_nil, List.any_cons, List.any_nil,
+          Bool.not_false, Bool.and_true, Bool.and_self]
+        exact hcs)) _
   exact joinTraces_flow hread hmem
 
 /-- A secret read inside a compound that is redirected to a file
@@ -127,7 +158,7 @@ theorem analyzeSh_compound_redirect_secret_rejected (P : Policy)
     {k : RedirKind} {path : String} {a : NormPath}
     (hk : k = .outRedir ∨ k = .append ∨ k = .errOut ∨ k = .errAppend)
     (hn : path ≠ "/dev/null") (hread : .read a ∈ t₁)
-    (hpath : path ≠ procSubstSentinel)
+    (hpath : path ≠ procSubstSentinel) (hpath' : path ≠ "\x00cmdsubst")
     (hs : P.secretReads.Mem a) (deny : P.allowSecretToStdout = false) :
     checkPolicy (analyzeSh env cwd (.seq l
       (.simple (.lit "true") [] [⟨k, .lit path⟩] [] none))) P = false := by
@@ -138,7 +169,7 @@ theorem analyzeSh_compound_redirect_secret_rejected (P : Policy)
     have allow := analyzeSh_secret_stdout env cwd
       (.seq l (.simple (.lit "true") [] [⟨k, .lit path⟩] [] none)) P a
       (joinPath mid path) hcp
-      (analyzeSh_compound_redirect_flow ok hl hk hn hread hpath) hs
+      (analyzeSh_compound_redirect_flow ok hl hk hn hread hpath hpath') hs
     exact Bool.noConfusion (deny.symm.trans allow)
 
 -- The literal form checked by the CLI: a group reading `data`,

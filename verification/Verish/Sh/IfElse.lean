@@ -88,7 +88,8 @@ theorem evalSh_ifElse_true_else
       = some (tc ++ tt) := by
   have htrue : evalShCwd env cc (.simple (.lit "true") [] [] [] none)
       = some (cc, []) := by
-    have hok : procSubstOk (.lit "true") [] [] [] = true := by decide
+    have hok : (procSubstOk (.lit "true") [] [] [] &&
+        cmdSubstOk (.lit "true") [] []) = true := by decide
     unfold evalShCwd
     rw [if_pos hok]
     simp [simpleEvents, cmdEvents, cmdEventsList, cmdSpecOk,

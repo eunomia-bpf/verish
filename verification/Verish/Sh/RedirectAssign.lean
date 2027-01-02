@@ -96,8 +96,10 @@ theorem evalSh_simple_literal {env : List (String × String)} {cwd : NormPath}
     {cmd : String} {args : List String} {redirs : List (RedirKind × String)}
     {se : List OsEvent} (hcd : cmd ≠ "cd" ∧ cmd ≠ "pushd")
     (he : simpleEvents cwd cmd args redirs = some se)
-    (hok : procSubstOk (.lit cmd) (args.map .lit)
-      (redirs.map fun r => (⟨r.1, .lit r.2⟩ : Redir)) [] = true) :
+    (hok : (procSubstOk (.lit cmd) (args.map .lit)
+      (redirs.map fun r => (⟨r.1, .lit r.2⟩ : Redir)) [] &&
+      cmdSubstOk (.lit cmd) (args.map .lit)
+        (redirs.map fun r => (⟨r.1, .lit r.2⟩ : Redir))) = true) :
     evalSh env cwd (.simple (.lit cmd) (args.map .lit)
         (redirs.map fun r => ⟨r.1, .lit r.2⟩) [] none) = some se := by
   have hred : List.mapM
@@ -151,8 +153,10 @@ theorem evalSh_assignPrefix {env : List (String × String)} {cwd : NormPath}
     {cmd : String} {args : List String} {redirs : List (RedirKind × String)}
     {se : List OsEvent} {name val : String} (hcd : cmd ≠ "cd" ∧ cmd ≠ "pushd")
     (he : simpleEvents cwd cmd args redirs = some se)
-    (hok : procSubstOk (.lit cmd) (args.map .lit)
-      (redirs.map fun r => (⟨r.1, .lit r.2⟩ : Redir)) [(name, .lit val)] = true) :
+    (hok : (procSubstOk (.lit cmd) (args.map .lit)
+      (redirs.map fun r => (⟨r.1, .lit r.2⟩ : Redir)) [(name, .lit val)] &&
+      cmdSubstOk (.lit cmd) (args.map .lit)
+        (redirs.map fun r => (⟨r.1, .lit r.2⟩ : Redir))) = true) :
     evalSh env cwd (.simple (.lit cmd) (args.map .lit)
         (redirs.map fun r => ⟨r.1, .lit r.2⟩) [(name, .lit val)] none) =
       some se := by
@@ -210,8 +214,10 @@ theorem evalSh_assignPrefix_unbound {env : List (String × String)} {cwd : NormP
   split
   case isFalse => rfl
   unfold evalShCwd
-  by_cases hok : procSubstOk (.lit cmd) (args.map .lit)
-      (redirs.map fun r => (⟨r.1, .lit r.2⟩ : Redir)) [(name, .var v)] = true
+  by_cases hok : (procSubstOk (.lit cmd) (args.map .lit)
+      (redirs.map fun r => (⟨r.1, .lit r.2⟩ : Redir)) [(name, .var v)] &&
+      cmdSubstOk (.lit cmd) (args.map .lit)
+        (redirs.map fun r => (⟨r.1, .lit r.2⟩ : Redir))) = true
   · rw [if_pos hok]
     show Option.map (fun p => p.2)
       (match List.mapM (fun (kv : String × Word) =>
@@ -280,7 +286,9 @@ whatever its other effects. -/
 theorem analyzeSh_errOut_write {cwd : NormPath} {cmd : String} {args : List String}
     {cevs : List OsEvent} {path : String} (hcd : cmd ≠ "cd" ∧ cmd ≠ "pushd")
     (hc : cmdEvents cwd cmd args = some cevs) (hn : path ≠ "/dev/null")
-    (hcmd : cmd ≠ procSubstSentinel) (hpath : path ≠ procSubstSentinel) :
+    (hcmd : cmd ≠ procSubstSentinel) (hpath : path ≠ procSubstSentinel)
+    (hcmds : cmd ≠ "\x00cmdsubst") (hpaths : ∀ a ∈ args, a ≠ "\x00cmdsubst")
+    (hpath' : path ≠ "\x00cmdsubst") :
     EventMem (analyzeSh env cwd (.simple (.lit cmd) (args.map .lit)
       [⟨.errOut, .lit path⟩] [] none)) (.write (joinPath cwd path)) :=
   analyzeSh_eventMem
@@ -288,7 +296,17 @@ theorem analyzeSh_errOut_write {cwd : NormPath} {cmd : String} {args : List Stri
       (by
         have h1 : cmd ≠ procSubstSentinel := hcmd
         have h2 : path ≠ procSubstSentinel := hpath
-        simp [procSubstOk, isProcSubstWord, h1, h2]))
+        have hcs : cmdSubstOk (.lit cmd) (args.map .lit)
+            ([(.errOut, path)].map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) = true :=
+          cmdSubstOk_of_ne hcmds hpaths (fun r hr => by
+            obtain rfl : r = (.errOut, path) := List.mem_singleton.mp hr
+            exact hpath')
+        simp only [procSubstOk, isProcSubstWord_lit,
+          show (cmd == procSubstSentinel) = false from by simp [h1],
+          show (path == procSubstSentinel) = false from by simp [h2],
+          List.map_cons, List.map_nil, List.any_cons, List.any_nil,
+          Bool.not_false, Bool.and_true, Bool.and_self]
+        exact hcs))
     List.mem_cons_self
 
 /-- A command read flows to the `2>FILE` target in the summary. -/
@@ -296,7 +314,9 @@ theorem analyzeSh_errOut_flow {cwd : NormPath} {cmd : String} {args : List Strin
     {cevs : List OsEvent} {path : String} (hcd : cmd ≠ "cd" ∧ cmd ≠ "pushd")
     (hc : cmdEvents cwd cmd args = some cevs) (hn : path ≠ "/dev/null")
     (hread : .read a ∈ cevs)
-    (hcmd : cmd ≠ procSubstSentinel) (hpath : path ≠ procSubstSentinel) :
+    (hcmd : cmd ≠ procSubstSentinel) (hpath : path ≠ procSubstSentinel)
+    (hcmds : cmd ≠ "\x00cmdsubst") (hpaths : ∀ a ∈ args, a ≠ "\x00cmdsubst")
+    (hpath' : path ≠ "\x00cmdsubst") :
     EventMem (analyzeSh env cwd (.simple (.lit cmd) (args.map .lit)
       [⟨.errOut, .lit path⟩] [] none)) (.flow a (joinPath cwd path)) := by
   apply analyzeSh_eventMem
@@ -304,7 +324,17 @@ theorem analyzeSh_errOut_flow {cwd : NormPath} {cmd : String} {args : List Strin
       (by
         have h1 : cmd ≠ procSubstSentinel := hcmd
         have h2 : path ≠ procSubstSentinel := hpath
-        simp [procSubstOk, isProcSubstWord, h1, h2])) _
+        have hcs : cmdSubstOk (.lit cmd) (args.map .lit)
+            ([(.errOut, path)].map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) = true :=
+          cmdSubstOk_of_ne hcmds hpaths (fun r hr => by
+            obtain rfl : r = (.errOut, path) := List.mem_singleton.mp hr
+            exact hpath')
+        simp only [procSubstOk, isProcSubstWord_lit,
+          show (cmd == procSubstSentinel) = false from by simp [h1],
+          show (path == procSubstSentinel) = false from by simp [h2],
+          List.map_cons, List.map_nil, List.any_cons, List.any_nil,
+          Bool.not_false, Bool.and_true, Bool.and_self]
+        exact hcs)) _
   apply List.mem_append_right
   apply List.mem_flatMap.mpr
   refine ⟨a, ?_, by simp⟩
@@ -374,7 +404,9 @@ never a read of a file named by the word. -/
 theorem analyzeSh_herestring_no_events {cwd : NormPath} {cmd : String}
     {args : List String} {cevs : List OsEvent} {word : String}
     (hcd : cmd ≠ "cd" ∧ cmd ≠ "pushd") (hc : cmdEvents cwd cmd args = some cevs)
-    (hcmd : cmd ≠ procSubstSentinel) (hword' : word ≠ procSubstSentinel) :
+    (hcmd : cmd ≠ procSubstSentinel) (hword' : word ≠ procSubstSentinel)
+    (hcmds : cmd ≠ "\x00cmdsubst") (hpaths : ∀ a ∈ args, a ≠ "\x00cmdsubst")
+    (hword'' : word ≠ "\x00cmdsubst") :
     evalSh [] cwd (.simple (.lit cmd) (args.map .lit)
       [⟨.herestring, .lit word⟩] [] none) =
       some ((cevs ++ (cevs.filterMap fun ev => match ev with
@@ -384,7 +416,17 @@ theorem analyzeSh_herestring_no_events {cwd : NormPath} {cmd : String}
     (by
       have h1 : cmd ≠ procSubstSentinel := hcmd
       have h2 : word ≠ procSubstSentinel := hword'
-      simp [procSubstOk, isProcSubstWord, h1, h2])
+      have hcs : cmdSubstOk (.lit cmd) (args.map .lit)
+          ([(.herestring, word)].map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) = true :=
+        cmdSubstOk_of_ne hcmds hpaths (fun r hr => by
+          obtain rfl : r = (.herestring, word) := List.mem_singleton.mp hr
+          exact hword'')
+      simp only [procSubstOk, isProcSubstWord_lit,
+        show (cmd == procSubstSentinel) = false from by simp [h1],
+        show (word == procSubstSentinel) = false from by simp [h2],
+        List.map_cons, List.map_nil, List.any_cons, List.any_nil,
+        Bool.not_false, Bool.and_true, Bool.and_self]
+      exact hcs)
 
 /-- A heredoc adds no read and no flow source: `cat <<EOF` records only
 the command's own effects plus their stdout flows, never a read of a
@@ -392,7 +434,9 @@ file named by the body. -/
 theorem analyzeSh_heredoc_no_events {cwd : NormPath} {cmd : String}
     {args : List String} {cevs : List OsEvent} {body : String}
     (hcd : cmd ≠ "cd" ∧ cmd ≠ "pushd") (hc : cmdEvents cwd cmd args = some cevs)
-    (hcmd : cmd ≠ procSubstSentinel) (hbody' : body ≠ procSubstSentinel) :
+    (hcmd : cmd ≠ procSubstSentinel) (hbody' : body ≠ procSubstSentinel)
+    (hcmds : cmd ≠ "\x00cmdsubst") (hpaths : ∀ a ∈ args, a ≠ "\x00cmdsubst")
+    (hbody'' : body ≠ "\x00cmdsubst") :
     evalSh [] cwd (.simple (.lit cmd) (args.map .lit)
       [⟨.heredoc, .lit body⟩] [] none) =
       some ((cevs ++ (cevs.filterMap fun ev => match ev with
@@ -402,21 +446,42 @@ theorem analyzeSh_heredoc_no_events {cwd : NormPath} {cmd : String}
     (by
       have h1 : cmd ≠ procSubstSentinel := hcmd
       have h2 : body ≠ procSubstSentinel := hbody'
-      simp [procSubstOk, isProcSubstWord, h1, h2])
+      have hcs : cmdSubstOk (.lit cmd) (args.map .lit)
+          ([(.heredoc, body)].map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) = true :=
+        cmdSubstOk_of_ne hcmds hpaths (fun r hr => by
+          obtain rfl : r = (.heredoc, body) := List.mem_singleton.mp hr
+          exact hbody'')
+      simp only [procSubstOk, isProcSubstWord_lit,
+        show (cmd == procSubstSentinel) = false from by simp [h1],
+        show (body == procSubstSentinel) = false from by simp [h2],
+        List.map_cons, List.map_nil, List.any_cons, List.any_nil,
+          Bool.not_false, Bool.and_true, Bool.and_self]
+      exact hcs)
 
 
 /-- A command read flows to stdout under `2>&1`. -/
 theorem analyzeSh_errMerge_flow {cwd : NormPath} {cmd : String} {args : List String}
     {cevs : List OsEvent} (hcd : cmd ≠ "cd" ∧ cmd ≠ "pushd")
     (hc : cmdEvents cwd cmd args = some cevs) (hread : .read a ∈ cevs)
-    (hcmd : cmd ≠ procSubstSentinel) :
+    (hcmd : cmd ≠ procSubstSentinel)
+    (hcmds : cmd ≠ "\x00cmdsubst") (hpaths : ∀ a ∈ args, a ≠ "\x00cmdsubst") :
     EventMem (analyzeSh env cwd (.simple (.lit cmd) (args.map .lit)
       [⟨.errMerge, .lit "1"⟩] [] none)) (.flow a stdoutPath) := by
   apply analyzeSh_eventMem
     (evalSh_simple_literal hcd (simpleEvents_errMerge hc)
       (by
         have h1 : cmd ≠ procSubstSentinel := hcmd
-        simp [procSubstOk, isProcSubstWord, h1, show ("1" : String) ≠ procSubstSentinel by decide])) _
+        have hcs : cmdSubstOk (.lit cmd) (args.map .lit)
+            ([(.errMerge, "1")].map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) = true :=
+          cmdSubstOk_of_ne hcmds hpaths (fun r hr => by
+            obtain rfl : r = (.errMerge, "1") := List.mem_singleton.mp hr
+            simp)
+        simp only [procSubstOk, isProcSubstWord_lit,
+          show (cmd == procSubstSentinel) = false from by simp [h1],
+          show (("1" : String) == procSubstSentinel) = false from by decide,
+          List.map_cons, List.map_nil, List.any_cons, List.any_nil,
+          Bool.not_false, Bool.and_true, Bool.and_self]
+        exact hcs)) _
   apply List.mem_append_right
   apply List.mem_flatMap.mpr
   refine ⟨a, ?_, by simp⟩
@@ -427,7 +492,9 @@ theorem analyzeSh_errMerge_flow {cwd : NormPath} {cmd : String} {args : List Str
 theorem analyzeSh_fdOut_write {cwd : NormPath} {cmd : String} {args : List String}
     {cevs : List OsEvent} {path : String} (hcd : cmd ≠ "cd" ∧ cmd ≠ "pushd")
     (hc : cmdEvents cwd cmd args = some cevs) (hn : path ≠ "/dev/null")
-    (hcmd : cmd ≠ procSubstSentinel) (hpath : path ≠ procSubstSentinel) :
+    (hcmd : cmd ≠ procSubstSentinel) (hpath : path ≠ procSubstSentinel)
+    (hcmds : cmd ≠ "\x00cmdsubst") (hpaths : ∀ a ∈ args, a ≠ "\x00cmdsubst")
+    (hpath' : path ≠ "\x00cmdsubst") :
     EventMem (analyzeSh env cwd (.simple (.lit cmd) (args.map .lit)
       [⟨.fdOut, .lit path⟩] [] none)) (.write (joinPath cwd path)) :=
   analyzeSh_eventMem
@@ -435,21 +502,42 @@ theorem analyzeSh_fdOut_write {cwd : NormPath} {cmd : String} {args : List Strin
       (by
         have h1 : cmd ≠ procSubstSentinel := hcmd
         have h2 : path ≠ procSubstSentinel := hpath
-        simp [procSubstOk, isProcSubstWord, h1, h2]))
+        have hcs : cmdSubstOk (.lit cmd) (args.map .lit)
+            ([(.fdOut, path)].map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) = true :=
+          cmdSubstOk_of_ne hcmds hpaths (fun r hr => by
+            obtain rfl : r = (.fdOut, path) := List.mem_singleton.mp hr
+            exact hpath')
+        simp only [procSubstOk, isProcSubstWord_lit,
+          show (cmd == procSubstSentinel) = false from by simp [h1],
+          show (path == procSubstSentinel) = false from by simp [h2],
+          List.map_cons, List.map_nil, List.any_cons, List.any_nil,
+          Bool.not_false, Bool.and_true, Bool.and_self]
+        exact hcs))
     List.mem_cons_self
 
 /-- A `3>&1` dup flows every command read to stdout. -/
 theorem analyzeSh_fdDupOut_flow {cwd : NormPath} {cmd : String} {args : List String}
     {cevs : List OsEvent} (hcd : cmd ≠ "cd" ∧ cmd ≠ "pushd")
     (hc : cmdEvents cwd cmd args = some cevs) (hread : .read a ∈ cevs)
-    (hcmd : cmd ≠ procSubstSentinel) :
+    (hcmd : cmd ≠ procSubstSentinel)
+    (hcmds : cmd ≠ "\x00cmdsubst") (hpaths : ∀ a ∈ args, a ≠ "\x00cmdsubst") :
     EventMem (analyzeSh env cwd (.simple (.lit cmd) (args.map .lit)
       [⟨.fdDupOut, .lit "1"⟩] [] none)) (.flow a stdoutPath) := by
   apply analyzeSh_eventMem
     (evalSh_simple_literal hcd (simpleEvents_fdDupOut hc)
       (by
         have h1 : cmd ≠ procSubstSentinel := hcmd
-        simp [procSubstOk, isProcSubstWord, h1, show ("1" : String) ≠ procSubstSentinel by decide])) _
+        have hcs : cmdSubstOk (.lit cmd) (args.map .lit)
+            ([(.fdDupOut, "1")].map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) = true :=
+          cmdSubstOk_of_ne hcmds hpaths (fun r hr => by
+            obtain rfl : r = (.fdDupOut, "1") := List.mem_singleton.mp hr
+            simp)
+        simp only [procSubstOk, isProcSubstWord_lit,
+          show (cmd == procSubstSentinel) = false from by simp [h1],
+          show (("1" : String) == procSubstSentinel) = false from by decide,
+          List.map_cons, List.map_nil, List.any_cons, List.any_nil,
+          Bool.not_false, Bool.and_true, Bool.and_self]
+        exact hcs)) _
   apply List.mem_append_right
   apply List.mem_flatMap.mpr
   refine ⟨a, ?_, by simp⟩
