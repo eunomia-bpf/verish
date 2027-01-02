@@ -4498,6 +4498,20 @@ fn changes_of_special_variables_stay_opaque() -> Result<()> {
         "read x; ((x))",
         "printf -v 'a[$(id)]' 1",
         "for f in -v; do printf \"$f\" 'a[$(id)]' 1; done",
+        // `printf -v` stores its output in the named variable, so
+        // a loop variable, a special variable or an arithmetic
+        // name is refused, in both spellings.
+        "for x in a; do printf -v x '%s' y; done",
+        "for x in a; do printf -vx '%s' y; done",
+        "for x in ''; do printf -v x '/../secret'; cat \"sub$x\"; done",
+        "printf -v IFS '%s' x",
+        "printf -vIFS '%s' x",
+        "printf -v CC '%s' x",
+        "printf -v RANDOM '%s' x",
+        "((x = 1)); printf -v x '%s' y",
+        "printf -v 'x[0]' '%s' y",
+        "printf -v 'x[$(id)]' '%s' y",
+        "printf -v \"$x\" '%s' y",
         // `-v` reached through a variable sets the named variable,
         // bypassing the gate on every other assignment form.
         "f='-vPATH'; printf \"$f\" x",
@@ -4537,6 +4551,11 @@ fn changes_of_special_variables_stay_opaque() -> Result<()> {
         "g() { cat \"$1\"; }; g 'data other'",
         "for f in a; do cat $f; done; for f in b; do cat $f; done",
         "printf '%s' a",
+        // `printf -v` of an ordinary name binds a variable the
+        // tree does not track, but changes no path the checker
+        // decides, so it stays accepted.
+        "printf -v out '%s' data",
+        "printf -vout '%s' data",
         // `--` ends the option list, so a dash-leading format is
         // printed, not taken as `-v`.
         "printf -- '-vPATH'",

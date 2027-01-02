@@ -512,23 +512,42 @@ fn history_ok(args: &[Word]) -> Result<()> {
 pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
     match cmd {
         name if super::native::supports(name) => return Ok(None),
-        // `printf -v NAME` sets a variable, and it evaluates a subscript
-        // in the name, which can run a command. The first word must be
-        // literal: a word that expands to a `-vNAME` spelling, such as
-        // `printf "$f" x` with `f=-vPATH`, would set that variable
-        // without passing the `special_variable` gate every other
-        // assignment goes through. A leading `-` on a literal first
-        // word is an option, not a format, so only `--` (which makes
-        // the next word a format) is accepted there.
+        // `printf -v NAME` sets a variable, and it evaluates a
+        // subscript in the name, which can run a command, so a
+        // name with a subscript stays opaque and a plain name is
+        // bound only when the parser's gate (in `validate`) accepts
+        // it. The first word must be literal: a word that expands
+        // to a `-vNAME` spelling, such as `printf "$f" x` with
+        // `f=-vPATH`, would set that variable without passing the
+        // gate every other assignment goes through. A leading `-`
+        // on a literal first word is an option, not a format, so
+        // only `--` (which makes the next word a format) is
+        // accepted there.
         "printf" => {
             let Some(first) = args.first() else {
                 bail!("unsupported printf arguments")
             };
             let first = first.literal()?;
-            ensure!(
-                !first.starts_with('-') || first == "--",
-                "unsupported printf arguments"
-            );
+            if first == "-v" {
+                let Some(name) = args.get(1) else {
+                    bail!("unsupported printf arguments")
+                };
+                let name = name.literal()?;
+                ensure!(
+                    super::sh_lex::identifier(name),
+                    "unsupported printf arguments"
+                );
+            } else if let Some(name) = first.strip_prefix("-v") {
+                ensure!(
+                    !name.is_empty() && super::sh_lex::identifier(name),
+                    "unsupported printf arguments"
+                );
+            } else {
+                ensure!(
+                    !first.starts_with('-') || first == "--",
+                    "unsupported printf arguments"
+                );
+            }
             return Ok(None);
         }
         "head" | "tail" | "cut" | "tr" | "pwd" | "ls" | "sort" | "uniq" => {

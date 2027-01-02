@@ -858,6 +858,22 @@ def mapfileOk : List String → Bool
   | [a] => isName a
   | _ => false
 
+/-- A `printf` invocation: either a plain format word (anything that
+does not start with `-`, plus the `--` end-of-options marker) with
+arbitrary operands, or a `-v NAME` / `-vNAME` binding of one plain
+identifier, followed by a format and operands. A subscripted name
+(`a[0]`, `a[$(id)]`) fails `isName`, and every other leading flag
+stays refused, so the binding never names a subscript the model
+does not track. The binding itself reports no events, like `read`. -/
+def printfOk : List String → Bool
+  | [] => false
+  | "-v" :: name :: _ => isName name
+  | (a :: _) =>
+      match a.toList with
+      | '-' :: 'v' :: cs => !cs.isEmpty && isName (String.ofList cs)
+      | _ :: _ => !a.startsWith "-" || a == "--"
+      | [] => false
+
 /-- An `unset` invocation: at least one argument, each a literal variable
 name, with `-v` (the default variable form) allowed anywhere. `-f`
 (functions) and `-n` (namerefs) name state the checker does not model,
@@ -1160,6 +1176,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "set" => setOk args
   | "unset" => unsetOk args
   | "read" => readOk args
+  | "printf" => printfOk args
   | "mapfile" | "readarray" => mapfileOk args
   | "export" | "declare" | "local" | "readonly" | "typeset" => declOk args
   | "wait" => jobArgsOk ["-n", "-f"] args
@@ -1981,6 +1998,32 @@ theorem cmdEvents_regex_match_leading :
 theorem cmdEvents_regex_match_dangling :
     cmdEvents ["w"] "test" ["data", "=~"] = none := by
   decide +kernel
+
+theorem cmdEvents_printf_no_events :
+    cmdEvents ["w"] "printf" ["-v", "out", "%s", "data"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, printfOk, isName,
+    procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
+
+theorem cmdEvents_printf_joined_no_events :
+    cmdEvents ["w"] "printf" ["-vout", "%s", "data"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, printfOk, isName,
+    procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
+
+theorem cmdEvents_printf_subscript_refused :
+    cmdEvents ["w"] "printf" ["-v", "a[0]", "%s", "data"] = none := by
+  simp [cmdEvents, toolOptionsOk, printfOk, isName]
+
+theorem cmdEvents_printf_joined_subscript_refused :
+    cmdEvents ["w"] "printf" ["-va[0]", "%s", "data"] = none := by
+  simp [cmdEvents, toolOptionsOk, printfOk, isName]
+
+theorem cmdEvents_printf_unknown_flag_refused :
+    cmdEvents ["w"] "printf" ["-q", "%s"] = none := by
+  simp [cmdEvents, toolOptionsOk, printfOk]
+
+theorem cmdEvents_printf_missing_name_refused :
+    cmdEvents ["w"] "printf" ["-v"] = none := by
+  simp [cmdEvents, toolOptionsOk, printfOk]
 
 theorem cmdEvents_unset_no_events :
     cmdEvents ["w"] "unset" ["FOO", "-v", "x_1"] = some [] := by
