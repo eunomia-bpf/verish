@@ -1522,6 +1522,15 @@ fn python_comprehensions_decide_every_part_through_call_pure() -> Result<()> {
     // free name or a non-read open anywhere in the comprehension.
     let tree = f.ast("py", "print([x for x in open('a', 'r')])")?;
     assert_ne!(tree["stmts"][0]["op"], "opaque");
+    // A read-only `mode` keyword or an effect-free option does not
+    // change the mode, so those forms decide as the positional one.
+    for code in [
+        "print([x for x in open('a', 'rb')])",
+        "print([x for x in open('a', mode='r')])",
+        "print([x for x in open('a', mode='rb', encoding='utf-8')])",
+    ] {
+        assert_ne!(f.ast("py", code)?["stmts"][0]["op"], "opaque", "{code}");
+    }
     for code in [
         "if [x for x in open('a', 'r')]:\n    print(1)",
         "for y in [x for x in open('a', 'r')]:\n    print(y)",
@@ -1530,8 +1539,8 @@ fn python_comprehensions_decide_every_part_through_call_pure() -> Result<()> {
         "print([x async for x in rows])",
         "print([x for x in rows])",
         "print([x for x in open('a', 'w')])",
-        "print([x for x in open('a', mode='r')])",
-        "print([x for x in open('a', 'rb')])",
+        "print([x for x in open('a', mode='w')])",
+        "print([x for x in open('a', mode='r+')])",
         "print([other for x in open('a')])",
     ] {
         let tree = f.ast("py", code)?;
@@ -1611,8 +1620,9 @@ fn python_line_counts_reject_unrepresented_dependencies() -> Result<()> {
         "all(x.strip() for x in data.splitlines(keepends=True))",
         "any(x.strip() for x in open('data', 'a'))",
         "any(x.strip() for x in open('data').read())",
-        "any(x.strip() for x in open('data', 'rb'))",
-        "any(x.strip() for x in open(path, mode='r'))",
+        "any(x.strip() for x in open('data', mode='r+'))",
+        "any(x.strip() for x in open('data', mode='w'))",
+        "any(x.strip() for x in open('data', encoding=open('enc').read()))",
     ] {
         let ast = f.ast("py", &format!("lines = 'a'.splitlines()\nprint({expr})"))?;
         let stmts = &ast["stmts"];
@@ -2651,6 +2661,79 @@ fn counter_reports_reject_other_bindings_inputs_and_arguments() -> Result<()> {
             "opaque",
             "{statement}"
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn python_open_named_arguments_decide_through_the_open_gate() -> Result<()> {
+    let f = Fixture::new()?;
+    let path = json!({"e":"lit_str","v":"data"});
+    let open = |mode: &str| json!({"e":"open","mode":mode,"path":path.clone()});
+    let read = json!({"e":"path_read","path":path.clone()});
+    // `file` and `mode` in keyword form take the same slots as the
+    // positional spellings, and the effect-free options decide
+    // nothing: each form lowers to the same `open` node, so a read
+    // through a bound handle or an inline `.read()` reaches the
+    // checker exactly as the positional form does.
+    for code in [
+        r#"print(open(file="data").read())"#,
+        r#"print(open("data", mode="r").read())"#,
+        r#"print(open("data", encoding="utf-8").read())"#,
+        r#"print(open("data", errors="strict").read())"#,
+        r#"print(open("data", newline="").read())"#,
+        r#"print(open("data", buffering=1).read())"#,
+        r#"print(open("data", buffering=-1).read())"#,
+        r#"print(open("data", closefd=True).read())"#,
+        r#"print(open("data", "r", encoding="utf-8").read())"#,
+        r#"print(open("data", mode="r", encoding="utf-8", errors="replace").read())"#,
+        r#"print(open(file="data", mode="rb", buffering=0, encoding="utf-8", errors="strict", newline="", closefd=False).read())"#,
+    ] {
+        let mode = if code.contains("mode=\"rb\"") {
+            "rb"
+        } else {
+            "r"
+        };
+        assert_eq!(
+            f.ast("py", code)?["stmts"][0],
+            json!({"op":"expr","expr":{"e":"stdout","val":open(mode)}}),
+            "{code}"
+        );
+    }
+    let tree = f.ast(
+        "py",
+        r#"f = open("data", encoding="utf-8"); print(f.read())"#,
+    )?;
+    assert_eq!(
+        tree["stmts"][1],
+        json!({"op":"expr","expr":{"e":"stdout","val":read}})
+    );
+    let tree = f.ast(
+        "py",
+        r#"print(open("data", mode="w", encoding="utf-8").write("x"))"#,
+    )?;
+    assert_eq!(
+        tree["stmts"][0],
+        json!({"op":"expr","expr":{"e":"stdout","val":{
+            "e":"path_write","path":path,"val":{"e":"lit_str","v":"x"}
+        }}})
+    );
+    // An option value carrying a read, a non-literal mode, an
+    // unknown or duplicated slot, a positional option past the
+    // mode, or a `**` unpacking stays opaque.
+    for code in [
+        r#"print(open("data", unknown=1).read())"#,
+        r#"print(open("data", encoding=1).read())"#,
+        r#"print(open("data", encoding=open("enc").read()).read())"#,
+        r#"print(open("data", buffering=open("enc").read()).read())"#,
+        r#"print(open("data", "r", mode="r").read())"#,
+        r#"print(open("data", "r", 0).read())"#,
+        r#"print(open("data", mode=m).read())"#,
+        r#"print(open("data", closefd="yes").read())"#,
+        r#"print(open("data", **kw).read())"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
     }
     Ok(())
 }

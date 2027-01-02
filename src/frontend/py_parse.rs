@@ -1498,7 +1498,7 @@ fn record(bindings: &mut Bindings, var: &str, rhs: &Expr, lowered: &Value) {
         }
     }
     let bound = propagated.or_else(|| match rhs {
-        Expr::Call(call) if call.keywords.is_empty() && name(&call.func).ok() == Some("open") => {
+        Expr::Call(call) if name(&call.func).ok() == Some("open") => {
             if let Value::Open { path, mode } = lowered {
                 Some(Binding::File {
                     path: (**path).clone(),
@@ -2797,15 +2797,15 @@ fn closed_value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
                 // nothing, so the specialised gates keep
                 // refusing it.
                 if name(&o.func).is_ok_and(|n| n == "open")
-                    && (o
-                        .keywords
-                        .iter()
-                        .any(|kw| kw.arg.as_deref() == Some("mode"))
-                        || matches!(
-                            o.args.get(1),
-                            Some(Expr::Constant(c))
-                                if !matches!(&c.value, Constant::Str(s) if s == "r")
-                        ))
+                    && (o.keywords.iter().any(|kw| {
+                        kw.arg.as_deref() == Some("mode")
+                            && !matches!(&kw.value, Expr::Constant(c)
+                                if matches!(&c.value, Constant::Str(s) if s == "r" || s == "rb"))
+                    }) || matches!(
+                        o.args.get(1),
+                        Some(Expr::Constant(c))
+                            if !matches!(&c.value, Constant::Str(s) if s == "r" || s == "rb")
+                    ))
                 {
                     bail!("non-read open in comprehension");
                 }
@@ -2931,34 +2931,7 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
             val: boxed(bindings, column)?,
         }),
         ("print", _, _) => labelled_print(bindings, args, keywords),
-        ("open", [path], []) => Ok(Value::Open {
-            path: boxed(bindings, path)?,
-            mode: "r".into(),
-        }),
-        ("open", [path, mode], []) => {
-            let Value::LitStr { v } = value(bindings, mode)? else {
-                bail!("dynamic open mode")
-            };
-            // Normalise to the effect class, as the Lean source
-            // frontend does: text and binary spellings of one access
-            // share the read/write decision, and `x` creates the
-            // file like `w`. A `+` mode is the same access with
-            // both directions enabled, so it normalises to the one
-            // read-write class `rw` below, in either spelling order
-            // and with either text or binary suffix.
-            let mode = match v.as_str() {
-                "r" | "rt" => "r",
-                "rb" => "rb",
-                "w" | "wb" | "a" | "ab" | "x" | "xb" => "w",
-                "r+" | "rb+" | "r+b" | "w+" | "wb+" | "w+b" | "a+" | "ab+" | "a+b" | "x+"
-                | "xb+" | "x+b" => "rw",
-                _ => bail!("unsupported open mode"),
-            };
-            Ok(Value::Open {
-                path: boxed(bindings, path)?,
-                mode: mode.into(),
-            })
-        }
+        ("open", _, _) => open_call(bindings, args, keywords),
         ("sorted", [set @ Expr::Call(inner)], [])
             if matches!(&*inner.func, Expr::Name(n) if n.id.as_str() == "set")
                 && inner.keywords.is_empty()
@@ -3274,6 +3247,109 @@ fn read_open(bindings: &Bindings, expr: &Expr, modes: &[&str]) -> Result<Value> 
         "unsupported file input mode"
     );
     Ok(input)
+}
+
+/// `open(file, mode, buffering, encoding, errors, newline, closefd)`
+/// with the option arguments in either form. The path and the mode
+/// decide through the ordinary gates: the path any value, the mode a
+/// constant string, normalised to the effect class, as the Lean
+/// source frontend does. The remaining options carry no effect of
+/// their own: `buffering` picks a buffering strategy, `encoding` and
+/// `errors` pick a text decoding, `newline` picks a line-ending
+/// translation and `closefd` only says whether the caller owns the
+/// descriptor. Each is accepted as a literal only, so a read smuggled
+/// into an option reaches no lowering; a positional option past the
+/// mode, an unknown or duplicated keyword, or a `**` unpacking stays
+/// opaque. A keyword `file` or `mode` replaces the positional slot
+/// of the same name, and both spellings of one slot together stay
+/// opaque.
+fn open_call(bindings: &Bindings, args: &[Expr], keywords: &[ast::Keyword]) -> Result<Value> {
+    let mut path: Option<&Expr> = None;
+    let mut mode: Option<&Expr> = None;
+    for (index, arg) in args.iter().enumerate() {
+        match index {
+            0 => path = Some(arg),
+            1 => mode = Some(arg),
+            _ => bail!("positional open option"),
+        }
+    }
+    for kw in keywords {
+        let Some(key) = kw.arg.as_deref() else {
+            bail!("unsupported open keyword")
+        };
+        match key {
+            "file" => {
+                ensure!(path.is_none(), "duplicate open file");
+                path = Some(&kw.value);
+            }
+            "mode" => {
+                ensure!(mode.is_none(), "duplicate open mode");
+                mode = Some(&kw.value);
+            }
+            "buffering" => ensure!(is_open_literal(&kw.value), "dynamic open option"),
+            "encoding" | "errors" | "newline" => {
+                let Expr::Constant(c) = &kw.value else {
+                    bail!("dynamic open option")
+                };
+                ensure!(
+                    matches!(&c.value, Constant::Str(_) | Constant::None),
+                    "dynamic open option"
+                );
+            }
+            "closefd" => ensure!(
+                matches!(&kw.value, Expr::Constant(c)
+                    if matches!(&c.value, Constant::Bool(_) | Constant::Int(_))),
+                "dynamic open option"
+            ),
+            _ => bail!("unsupported open keyword"),
+        }
+    }
+    let Some(path) = path else {
+        bail!("missing open path")
+    };
+    let mode = match mode {
+        None => "r".to_owned(),
+        Some(mode) => {
+            let Value::LitStr { v } = value(bindings, mode)? else {
+                bail!("dynamic open mode")
+            };
+            // Normalise to the effect class, as the Lean source
+            // frontend does: text and binary spellings of one access
+            // share the read/write decision, and `x` creates the
+            // file like `w`. A `+` mode is the same access with
+            // both directions enabled, so it normalises to the one
+            // read-write class `rw` below, in either spelling order
+            // and with either text or binary suffix.
+            match v.as_str() {
+                "r" | "rt" => "r".to_owned(),
+                "rb" => "rb".to_owned(),
+                "w" | "wb" | "a" | "ab" | "x" | "xb" => "w".to_owned(),
+                "r+" | "rb+" | "r+b" | "w+" | "wb+" | "w+b" | "a+" | "ab+" | "a+b" | "x+"
+                | "xb+" | "x+b" => "rw".to_owned(),
+                _ => bail!("unsupported open mode"),
+            }
+        }
+    };
+    Ok(Value::Open {
+        path: boxed(bindings, path)?,
+        mode,
+    })
+}
+
+/// Whether an `open` option value is a literal: a number, a
+/// boolean, `None` or a string. A unary minus on a numeric
+/// literal is the one signed spelling.
+fn is_open_literal(expr: &Expr) -> bool {
+    match expr {
+        Expr::Constant(c) => matches!(
+            &c.value,
+            Constant::Int(_) | Constant::Bool(_) | Constant::None | Constant::Str(_)
+        ),
+        Expr::UnaryOp(op) if matches!(op.op, ast::UnaryOp::USub) => {
+            matches!(&*op.operand, Expr::Constant(c) if matches!(&c.value, Constant::Int(_)))
+        }
+        _ => false,
+    }
 }
 
 /// The variable and the arguments of a statement such as `rows.append(v)`,
@@ -3754,13 +3830,26 @@ fn method(
         });
     }
     if let Expr::Call(call) = attr.value.as_ref() {
+        if name(&call.func)? == "open" {
+            if method == "read" && args.is_empty() {
+                return value(bindings, &attr.value);
+            }
+            if method == "readline" && args.is_empty() {
+                return read_open(bindings, &attr.value, &["r", "rw"]);
+            }
+            if method == "write" && args.len() == 1 {
+                let Value::Open { path, .. } = read_open(bindings, &attr.value, &["w", "rw"])?
+                else {
+                    bail!("unsupported open mode")
+                };
+                return Ok(Value::PathWrite {
+                    path,
+                    val: boxed(bindings, &args[0])?,
+                });
+            }
+            bail!("unsupported method receiver")
+        }
         ensure!(call.keywords.is_empty(), "unsupported method receiver");
-        if name(&call.func)? == "open" && method == "read" && args.is_empty() {
-            return value(bindings, &attr.value);
-        }
-        if method == "readline" && args.is_empty() {
-            return read_open(bindings, &attr.value, &["r", "rw"]);
-        }
         let [path] = call.args.as_slice() else {
             bail!("unsupported path")
         };
