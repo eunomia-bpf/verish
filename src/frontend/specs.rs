@@ -450,6 +450,33 @@ fn unalias_ok(args: &[Word]) -> Result<()> {
     }
 }
 
+/// Literal `complete` report or removal arguments, mirroring the
+/// checker's `completeOk`: no argument, `-p` or `-r` alone, or
+/// `-p`/`-r` followed by one or more nonempty nonflag names.
+/// `complete` only touches the shell's in-memory completion
+/// table, which the checker does not track, so it reports no
+/// effects. The install forms (`-F`, `-C`, `-A`, `-o`, `-W`,
+/// `-G`, `-X`, `-P`, `-S`, `-D`, `-E`, `-I` and the action
+/// letters) register a completion handler or word list for
+/// later use, so they and dynamic words stay opaque, as do
+/// bare names and flag-like or empty names.
+fn complete_ok(args: &[Word]) -> Result<()> {
+    match args {
+        [] => Ok(()),
+        [flag] if matches!(flag.literal()?, "-p" | "-r") => Ok(()),
+        [flag, first, rest @ ..] if matches!(flag.literal()?, "-p" | "-r") => {
+            ensure!(
+                rest.iter()
+                    .chain(std::iter::once(first))
+                    .all(|a| a.literal().is_ok_and(nonflag)),
+                "unsupported complete arguments"
+            );
+            Ok(())
+        }
+        _ => bail!("unsupported complete arguments"),
+    }
+}
+
 /// Literal report-only `history` arguments, mirroring the checker's
 /// `historyOk`: no argument, one decimal count, or `-p` with one or
 /// more nonempty nonflag words. Clearing, deleting, appending to
@@ -649,6 +676,16 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         // no native lowering.
         "unalias" => {
             unalias_ok(args)?;
+            return Ok(None);
+        }
+        // `complete` with no argument, `-p` or `-r` only reports
+        // or removes entries from the in-memory completion table,
+        // which the checker does not track: no file effect. The
+        // gate mirrors the checker (`completeOk`); install forms
+        // register handlers or word lists for later use and stay
+        // opaque. It is analysis-only and has no native lowering.
+        "complete" => {
+            complete_ok(args)?;
             return Ok(None);
         }
         "history" => {

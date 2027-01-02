@@ -54,7 +54,17 @@ process times and opens no file either. `unalias` (`-a`
 alone, or one or more names without `=`) only drops alias
 entries, which the checker does not track, and reports no
 effects; `-v`, `--`, `name=value` and dynamic words stay
-opaque.
+opaque. `complete` with no argument, `-p` or `-r`, each
+alone or with one or more literal names, only lists or
+removes entries from the in-memory completion table, which
+the checker does not track, and reports no effects either;
+the install forms (`-F`, `-C`, `-A`, `-o`, `-W`, `-G`,
+`-X`, `-P`, `-S`, `-D`, `-E`, `-I` and the action letters)
+register a handler or word list for later use, so they stay
+opaque, as do bare names, clusters, flag-like or empty names
+and dynamic words. `compopt` only sets or removes options
+inside a completion function and has no report-only form, so
+it stays opaque.
 `dirs` with no argument lists the directory stack, and `-v`
 (numbered) and `-l` (long form), in any cluster such as `-vl`,
 only change how it is printed: it opens no file and changes

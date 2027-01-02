@@ -450,7 +450,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend" | "umask" | "ulimit"
   | "dirs"
   | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" | "trap"
-  | "alias" | "unalias" | "history" | "times" => []
+  | "alias" | "unalias" | "history" | "times" | "complete" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -982,6 +982,29 @@ def logoutOk : List String → Bool
   | [a] => isDigitsStr a
   | _ => false
 
+/-- Names after `complete -p` or `complete -r`: every word must
+be nonempty and not flag-like, or it would name a different
+option instead. -/
+def completeNamesOk : List String → Bool
+  | [] => true
+  | a :: rest => !a.isEmpty && !a.startsWith "-" && completeNamesOk rest
+
+/-- A `complete` report or removal: no argument, `-p` (print the
+specification of each named command, or all of them when no name
+is given), or `-r` (remove the specification of each named
+command, or all of them when no name is given). The builtin only
+touches the shell's in-memory completion table, which the checker
+does not track, so it reports no events. The install forms
+(`-F`, `-C`, `-A`, `-o`, `-W`, `-G`, `-X`, `-P`, `-S`, `-D`,
+`-E`, `-I` and the action letters) register a completion handler
+or word list for later use, so they stay refused, as does any
+flag-like name or extra word. -/
+def completeOk : List String → Bool
+  | [] => true
+  | "-p" :: rest => completeNamesOk rest
+  | "-r" :: rest => completeNamesOk rest
+  | _ => false
+
 /-- A `times` report: no argument. It only prints the current
 shell's and its children's process times; any argument stays
 refused. -/
@@ -1159,6 +1182,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "fc" => fcOk args
   | "logout" => logoutOk args
   | "alias" => aliasOk args
+  | "complete" => completeOk args
   | "times" => timesOk args
   | "unalias" => unaliasOk args
   | "history" => historyOk args
@@ -1283,7 +1307,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
   | "fg" | "bg" | "suspend" | "umask" | "ulimit" | "dirs"
   | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" | "trap"
-  | "alias" | "unalias" | "history" | "times" => true
+  | "alias" | "unalias" | "history" | "times" | "complete" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -2212,6 +2236,62 @@ theorem cmdEvents_unalias_verbose :
 theorem cmdEvents_unalias_no_args :
     cmdEvents ["w"] "unalias" [] = none := by
   simp [cmdEvents, toolOptionsOk, unaliasOk]
+
+theorem cmdEvents_complete_no_args :
+    cmdEvents ["w"] "complete" [] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, completeOk]
+
+theorem cmdEvents_complete_print :
+    cmdEvents ["w"] "complete" ["-p"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, completeOk, completeNamesOk]
+
+theorem cmdEvents_complete_print_name :
+    cmdEvents ["w"] "complete" ["-p", "git"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, completeOk, completeNamesOk]
+
+theorem cmdEvents_complete_print_names :
+    cmdEvents ["w"] "complete" ["-p", "git", "rg"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, completeOk, completeNamesOk]
+
+theorem cmdEvents_complete_remove :
+    cmdEvents ["w"] "complete" ["-r"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, completeOk, completeNamesOk]
+
+theorem cmdEvents_complete_remove_names :
+    cmdEvents ["w"] "complete" ["-r", "git", "rg"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, completeOk, completeNamesOk]
+
+theorem cmdEvents_complete_install_function :
+    cmdEvents ["w"] "complete" ["-F", "_git", "git"] = none := by
+  simp [cmdEvents, toolOptionsOk, completeOk]
+
+theorem cmdEvents_complete_install_wordlist :
+    cmdEvents ["w"] "complete" ["-W", "a b", "git"] = none := by
+  simp [cmdEvents, toolOptionsOk, completeOk]
+
+theorem cmdEvents_complete_install_option :
+    cmdEvents ["w"] "complete" ["-o", "default", "git"] = none := by
+  simp [cmdEvents, toolOptionsOk, completeOk]
+
+theorem cmdEvents_complete_action :
+    cmdEvents ["w"] "complete" ["-A", "file", "git"] = none := by
+  simp [cmdEvents, toolOptionsOk, completeOk]
+
+theorem cmdEvents_complete_bare_name :
+    cmdEvents ["w"] "complete" ["git"] = none := by
+  simp [cmdEvents, toolOptionsOk, completeOk]
+
+theorem cmdEvents_complete_cluster :
+    cmdEvents ["w"] "complete" ["-pr", "git"] = none := by
+  simp [cmdEvents, toolOptionsOk, completeOk]
+
+theorem cmdEvents_complete_flag_name :
+    cmdEvents ["w"] "complete" ["-p", "-r"] = none := by
+  simp [cmdEvents, toolOptionsOk, completeOk, completeNamesOk]
+
+theorem cmdEvents_complete_empty_name :
+    cmdEvents ["w"] "complete" ["-p", ""] = none := by
+  simp [cmdEvents, toolOptionsOk, completeOk, completeNamesOk]
 
 theorem cmdEvents_times_no_args :
     cmdEvents ["w"] "times" [] = some [] := by
