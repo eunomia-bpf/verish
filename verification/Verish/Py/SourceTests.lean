@@ -770,6 +770,17 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "print(pow(open('a').read()))"
 #guard rejects "print(pow(open('a').read(), 2, 3, 4))"
 #guard rejects "print(divmod(open('a').read()))"
+#guard rejects "print(divmod(open('a').read(), 2, 7))"
+#guard accepts "print(chr(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(ord(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(hex(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(oct(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(bin(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(round(open('a').read(), 2))" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "print(chr())"
+#guard rejects "print(chr(1, 2))"
+#guard rejects "print(ord(x=1))"
+#guard rejects "chr = 1"
 #guard rejects "print(round(open('a').read(), 2, 3))"
 #guard rejects "print(pow(open('a').read(), 2, mod=3))"
 -- Keyword-only value arguments decide through the one generic

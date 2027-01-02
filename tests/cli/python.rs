@@ -4265,6 +4265,81 @@ fn python_multi_argument_value_only_builtins_decide_every_argument() -> Result<(
 }
 
 #[test]
+fn python_single_argument_conversions_decide_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    // `chr`, `ord`, `hex`, `oct` and `bin` take exactly one
+    // argument, and `round` one or two: each carries no effect of
+    // its own, so every argument decides through the one generic
+    // `call_pure` rule and a read in any argument reaches the
+    // checker. The shell-embedded form lowers identically.
+    for (code, expected) in [
+        (r#"print(chr(open("a").read()))"#, pure(vec![file("a")])),
+        (r#"print(ord(open("a").read()))"#, pure(vec![file("a")])),
+        (r#"print(hex(open("a").read()))"#, pure(vec![file("a")])),
+        (r#"print(oct(open("a").read()))"#, pure(vec![file("a")])),
+        (r#"print(bin(open("a").read()))"#, pure(vec![file("a")])),
+        (r#"print(round(open("a").read()))"#, pure(vec![file("a")])),
+        (
+            r#"print(round(open("a").read(), 2))"#,
+            pure(vec![file("a"), json!({"e": "lit_other"})]),
+        ),
+        (
+            r#"print(round(x, open("b").read()))"#,
+            pure(vec![json!({"e": "var", "name": "x"}), file("b")]),
+        ),
+        (
+            r#"print(pow(open("a").read(), 2))"#,
+            pure(vec![file("a"), json!({"e": "lit_other"})]),
+        ),
+        (
+            r#"print(divmod(open("a").read(), open("b").read()))"#,
+            pure(vec![file("a"), file("b")]),
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": expected}),
+            "{code}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{code}"
+        );
+    }
+    // A count outside the arity, a keyword form and a rebinding of
+    // a conversion name stay opaque. `divmod` takes exactly two:
+    // a third argument is a type error, unlike `pow`'s modulus.
+    for code in [
+        r#"print(chr())"#,
+        r#"print(chr(1, 2))"#,
+        r#"print(ord())"#,
+        r#"print(ord(open("a").read(), 2))"#,
+        r#"print(hex(open("a").read(), 2))"#,
+        r#"print(oct())"#,
+        r#"print(bin(1, 2))"#,
+        r#"print(round())"#,
+        r#"print(round(open("a").read(), 2, 3))"#,
+        r#"print(divmod(open("a").read(), 2, 7))"#,
+        r#"print(ord(x=1))"#,
+        r#"print(hex(value=open("a").read()))"#,
+        "chr = 1",
+        "ord = 1",
+        "hex = 1",
+        "oct = 1",
+        "bin = 1",
+        "round = 1",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn python_value_only_type_and_iterable_builtins_decide_every_argument() -> Result<()> {
     let f = Fixture::new()?;
     let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});

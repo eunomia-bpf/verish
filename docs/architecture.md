@@ -567,8 +567,8 @@ lower through the one generic `call_pure` rule over their operand in both
 frontends: they carry no effect of their own, so only the operand's effects
 reach the checker. Multi-argument, value-only builtins join the same rule
 over every argument, under one argument-count range per name: `pow`,
-`divmod`, `isinstance`, `issubclass` and `getattr` take two or three,
-`hasattr` takes two, `round`, `int`, `float`, `str`, `sum` and `next` take one
+`isinstance`, `issubclass` and `getattr` take two or three,
+`divmod` and `hasattr` take two, `round`, `int`, `float`, `str`, `sum` and `next` take one
 or two, `min`, `max` and `zip` take at least one, `enumerate` takes
 one or two, `reversed`, `any`, `all`, `iter` and `ascii` take one, and
 `tuple` takes at most one. A count outside a name's range, a second
