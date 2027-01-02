@@ -2264,8 +2264,10 @@ impl Parser {
                 // tree still tracks for loop variables and functions,
                 // so a declaration of one of them is refused. The
                 // gate in `decl_ok` only saw the literal words. A
-                // listing form only prints in-memory state, so its
-                // operands bind nothing and the gate does not apply.
+                // function listing only prints in-memory state, so
+                // its operands bind nothing and the gate does not
+                // apply. A value listing (`-p`/`-P`) is refused by
+                // `decl_ok`, so it needs no exemption here.
                 let decl_listing = args
                     .iter()
                     .take_while(|a| {
@@ -2273,9 +2275,8 @@ impl Parser {
                             .is_ok_and(|w| w.starts_with('-') && w != "-" && !w.starts_with('+'))
                     })
                     .any(|a| {
-                        a.literal().is_ok_and(|w| {
-                            w[1..].chars().any(|c| matches!(c, 'p' | 'P' | 'f' | 'F'))
-                        })
+                        a.literal()
+                            .is_ok_and(|w| w[1..].chars().any(|c| matches!(c, 'f' | 'F')))
                     });
                 if !decl_listing
                     && ["export", "declare", "local", "readonly", "typeset"]

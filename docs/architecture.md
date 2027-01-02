@@ -329,11 +329,13 @@ effects and have no native execution plan. One generic gate accepts
 valueless attribute flags (`-a`, `-i`, `-n`, `-r`, `-x`, `-g`, in
 `-`/`+` clusters, before the operands) and at least one literal
 operand that is a plain identifier or a literal `name=value` word.
-The listing forms (`-p`/`-P`/`-f`/`-F`, possibly in a cluster with
-valueless attributes such as `-ip`, alone or with literal
-identifier operands) only print in-memory declarations or function
-definitions, so they report no effects either; an operand with `=`
-would bind and stays opaque. Value-taking flags (`-u`, `-L`,
+The function listing forms (`-f`/`-F`, possibly in a cluster with
+valueless attributes such as `-if`, alone or with literal
+identifier operands) only print in-memory function definitions, so
+they report no effects either; an operand with `=` would bind and
+stays opaque. The value listing forms (`-p`/`-P`) print variable
+values, which the environment can supply, so they stay opaque.
+Value-taking flags (`-u`, `-L`,
 `-R`), array subscripts, dynamic words and bare invocations stay
 opaque, as do binding names the shell or a tool reads, loop
 variables and function names, and `local` outside a function body.

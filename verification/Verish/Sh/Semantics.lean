@@ -1234,27 +1234,31 @@ def hashArgsOk : List String → Bool
   | "-r" :: rest => hashArgsOk rest
   | a :: rest => !a.startsWith "-" && (rest.isEmpty || hashArgsOk rest)
 
-/-- Whether a declaration-flag cluster names a listing (`-p`,
-`-P`, `-f` or `-F`), possibly with valueless attributes. -/
+/-- Whether a declaration-flag cluster names a function listing
+(`-f` or `-F`), possibly with valueless attributes. A value
+listing (`-p` or `-P`) prints variable values, which the
+environment can supply, so it stays refused. -/
 def declListingFlag (a : String) : Bool :=
   match a.toList with
-  | '-' :: rest => !rest.isEmpty && rest.any (fun c => "pPfF".toList.contains c)
+  | '-' :: rest => !rest.isEmpty && rest.any (fun c => "fF".toList.contains c)
   | _ => false
 
-/-- Whether a declaration-flag cluster may appear in a listing
-form: valueless attributes and listing letters only, so `-u`
-and the length-taking `-L`/`-R` stay refused. -/
+/-- Whether a declaration-flag cluster may appear in a function
+listing form: valueless attributes and listing letters only, so
+`-u` and the length-taking `-L`/`-R` stay refused. -/
 def declListingOk (a : String) : Bool :=
   match a.toList with
-  | '-' :: rest => !rest.isEmpty && rest.all (fun c => "ainrxgpPfF".toList.contains c)
+  | '-' :: rest => !rest.isEmpty && rest.all (fun c => "ainrxgfF".toList.contains c)
   | _ => false
 
 /-- Declaration shape shared by `export`, `declare`, `local`,
 `readonly` and `typeset`. A leading `-` flag cluster naming a
-listing (`-p`, `-P`, `-f` or `-F`) switches the whole
+function listing (`-f` or `-F`) switches the whole
 invocation to the print-only form: only listing clusters
 follow, and every operand is a plain identifier — a `name=value`
-word would bind, and a subscript is not a name. Otherwise,
+word would bind, and a subscript is not a name. A value listing
+(`-p` or `-P`) prints variable values, which the environment can
+supply, so it stays refused. Otherwise,
 valueless attribute flags as single `-`/`+` clusters over `a`,
 `i`, `n`, `r`, `x` and `g` precede at least one operand that is
 a plain identifier or a literal `name=value` word. `-u` names
@@ -2226,40 +2230,40 @@ theorem cmdEvents_decl_typeset_no_events :
     cmdEvents ["w"] "typeset" ["-x", "name=value"] = some [] := 
   by decide +kernel
 
-theorem cmdEvents_decl_listing_no_args :
-    cmdEvents ["w"] "declare" ["-p"] = some [] := 
-  by decide +kernel
-
-theorem cmdEvents_decl_listing_name :
-    cmdEvents ["w"] "declare" ["-p", "count"] = some [] := 
-  by decide +kernel
-
-theorem cmdEvents_decl_listing_cluster :
-    cmdEvents ["w"] "declare" ["-ip", "count"] = some [] := 
-  by decide +kernel
-
 theorem cmdEvents_decl_function_listing :
-    cmdEvents ["w"] "declare" ["-f"] = some [] := 
+    cmdEvents ["w"] "declare" ["-f"] = some [] :=
   by decide +kernel
 
 theorem cmdEvents_decl_function_name_listing :
-    cmdEvents ["w"] "declare" ["-F", "f"] = some [] := 
+    cmdEvents ["w"] "declare" ["-F", "f"] = some [] :=
   by decide +kernel
 
-theorem cmdEvents_decl_listing_assignment :
-    cmdEvents ["w"] "declare" ["-p", "count=3"] = none := 
+theorem cmdEvents_decl_function_listing_cluster :
+    cmdEvents ["w"] "declare" ["-if", "f"] = some [] :=
   by decide +kernel
 
-theorem cmdEvents_decl_listing_bad_name :
-    cmdEvents ["w"] "declare" ["-p", "1x"] = none := 
+theorem cmdEvents_decl_value_listing_refused :
+    cmdEvents ["w"] "declare" ["-p"] = none :=
   by decide +kernel
 
-theorem cmdEvents_decl_listing_subscript :
-    cmdEvents ["w"] "declare" ["-p", "arr[0]"] = none := 
+theorem cmdEvents_decl_value_listing_name_refused :
+    cmdEvents ["w"] "declare" ["-p", "count"] = none :=
   by decide +kernel
 
-theorem cmdEvents_decl_listing_value_flag :
-    cmdEvents ["w"] "declare" ["-pu", "count"] = none := 
+theorem cmdEvents_decl_value_listing_upper_refused :
+    cmdEvents ["w"] "declare" ["-P"] = none :=
+  by decide +kernel
+
+theorem cmdEvents_decl_value_listing_cluster_refused :
+    cmdEvents ["w"] "declare" ["-ip", "count"] = none :=
+  by decide +kernel
+
+theorem cmdEvents_decl_value_listing_export_refused :
+    cmdEvents ["w"] "export" ["-p"] = none :=
+  by decide +kernel
+
+theorem cmdEvents_decl_function_listing_value_refused :
+    cmdEvents ["w"] "declare" ["-pf"] = none :=
   by decide +kernel
 
 theorem cmdEvents_decl_nameref_flag :
