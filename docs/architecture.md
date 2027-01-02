@@ -771,8 +771,18 @@ resolution and metadata detail are not modeled.
 `splitlines()` and `split()` take only value arguments: a separator,
 a split count or a keepends flag decides through the generic
 `call_pure` rule, as for the other string methods. The value-only
-class constructors `bytes.fromhex`, `str.maketrans` and
-`dict.fromkeys` on a bare type name decide the same way. A subscript
+methods that accept named arguments in Python take them the same
+way: `encode` and `decode` name `encoding` and `errors`,
+`expandtabs` names `tabsize`, `hex` names `sep` and
+`bytes_per_sep`, `split` and `rsplit` name `sep` and `maxsplit`,
+and `splitlines` names `keepends`. A keyword binds the argument at
+its position, so the receiver and every positional and keyword
+value decide through the generic rule in argument order; an
+unmentioned argument takes its default and contributes no value.
+A keyword out of position, a duplicate, or a keyword on a method
+that names none stays opaque. The value-only class constructors
+`bytes.fromhex`, `str.maketrans` and `dict.fromkeys` on a bare
+type name decide the same way. A subscript
 other than a slice only selects a value, so the container and the key
 are decided through the generic
 `call_pure` rule and a read in either reaches the checker. A text

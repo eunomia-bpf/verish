@@ -315,10 +315,115 @@ fn case_methods_and_expandtabs_decide_through_call_pure() -> Result<()> {
     for source in [
         r#"print(open("data").read().lower(x))"#,
         r#"print(open("data").read().expandtabs(1, 2))"#,
-        r#"print(open("data").read().expandtabs(tabsize=4))"#,
+        r#"print(open("data").read().expandtabs(tabsize=4, tabsize=8))"#,
+        r#"print(open("data").read().expandtabs(size=4))"#,
     ] {
         let tree = f.ast("py", source)?;
         assert_eq!(tree["stmts"][0]["op"], "opaque", "{source}");
+    }
+    Ok(())
+}
+
+#[test]
+fn python_keyword_value_methods_decide_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let read = json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": "data"}});
+    let lit = |v: &str| json!({"e": "lit_str", "v": v});
+    let other = json!({"e": "lit_other"});
+    // The value-only methods that accept named arguments: a keyword
+    // binds the argument at its position, so the receiver and every
+    // positional and keyword value decide through the one generic
+    // `call_pure` rule, in argument order. A read in any input, or
+    // in a keyword value, reaches the checker. The shell-embedded
+    // form lowers identically.
+    let cases: &[(&str, Value)] = &[
+        (
+            r#"print(open("data").read().expandtabs(tabsize=4))"#,
+            json!({"e": "call_pure", "args": [read.clone(), other.clone()]}),
+        ),
+        (
+            r#"print(open("data").read().expandtabs(tabsize=open("b").read()))"#,
+            json!({"e": "call_pure", "args": [read.clone(), json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": "b"}})]}),
+        ),
+        (
+            r#"print(open("data").read().split(sep=","))"#,
+            json!({"e": "call_pure", "args": [read.clone(), lit(",")]}),
+        ),
+        (
+            r#"print(open("data").read().split(sep=",", maxsplit=1))"#,
+            json!({"e": "call_pure", "args": [read.clone(), lit(","), other.clone()]}),
+        ),
+        (
+            r#"print(open("data").read().rsplit(maxsplit=1))"#,
+            json!({"e": "call_pure", "args": [read.clone(), other.clone()]}),
+        ),
+        (
+            r#"print(open("data").read().splitlines(keepends=True))"#,
+            json!({"e": "call_pure", "args": [read.clone(), other.clone()]}),
+        ),
+        (
+            r#"print(open("data").read().encode(encoding="utf-8"))"#,
+            json!({"e": "call_pure", "args": [read.clone(), lit("utf-8")]}),
+        ),
+        (
+            r#"print(open("data").read().encode(encoding="utf-8", errors="strict"))"#,
+            json!({"e": "call_pure", "args": [read.clone(), lit("utf-8"), lit("strict")]}),
+        ),
+        (
+            r#"print(open("data").read().encode(errors="strict"))"#,
+            json!({"e": "call_pure", "args": [read.clone(), lit("strict")]}),
+        ),
+        (
+            r#"print(open("data").read().decode(errors="strict"))"#,
+            json!({"e": "call_pure", "args": [read.clone(), lit("strict")]}),
+        ),
+        (
+            r#"print(open("data").read().hex(sep=" ", bytes_per_sep=1))"#,
+            json!({"e": "call_pure", "args": [read.clone(), lit(" "), other.clone()]}),
+        ),
+        (
+            r#"print(open("data").read().hex(bytes_per_sep=1))"#,
+            json!({"e": "call_pure", "args": [read.clone(), other.clone()]}),
+        ),
+    ];
+    for (code, expected) in cases {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][0]["expr"],
+            json!({"e": "stdout", "val": expected}),
+            "{code}"
+        );
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            tree,
+            "{code}"
+        );
+    }
+    // A keyword form in a guard stays decidable when pure, but a read
+    // through one, a gap in the positions, a duplicate, an unknown
+    // keyword, a keyword on a method that names none, or a call on
+    // an attribute receiver stays opaque.
+    let tree = f.ast("py", "if 'a b'.split(sep=','):\n    print(1)")?;
+    assert_eq!(tree["stmts"][0]["op"], "if");
+    for code in [
+        "if open('data').read().split(sep=','):\n    print(1)",
+        "for line in open('data').read().splitlines(keepends=True):\n    print(line)",
+        r#"print(open("data").read().split(maxsplit=1, sep=","))"#,
+        r#"print(open("data").read().encode(errors="strict", encoding="utf-8"))"#,
+        r#"print(open("data").read().split(",", sep=","))"#,
+        r#"print(open("data").read().hex(bytes_per_sep=1, sep=" "))"#,
+        r#"print(open("data").read().decode(errors="strict", encoding="utf-8"))"#,
+        r#"print(open("data").read().split(**{"sep": ","}))"#,
+        r#"print(open("data").read().find(sub="x"))"#,
+        r#"print(open("data").read().strip(chars=" "))"#,
+        r#"print(open("data").read().split(sep="x", **rest))"#,
+        r#"print(open("data").read().splitlines(keepends=True, extra=1))"#,
+        r#"print(open("data").read().expandtabs(4, tabsize=8))"#,
+        r#"print(os.path.split(sep=","))"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+        assert_eq!(tree["stmts"].get(1), None, "{code}");
     }
     Ok(())
 }
@@ -1560,7 +1665,6 @@ fn python_line_counts_reject_unrepresented_dependencies() -> Result<()> {
         "any(x.strip(y) for x in lines)",
         "all(x.strip(chars=y) for x in lines)",
         "all(x.strip() for x in unknown())",
-        "all(x.strip() for x in data.splitlines(keepends=True))",
         "any(x.strip() for x in open('data', 'a'))",
         "any(x.strip() for x in open('data').read())",
         "any(x.strip() for x in open('data', 'rb'))",
@@ -1644,8 +1748,6 @@ fn python_string_methods_with_values_decide_through_call_pure() -> Result<()> {
         r#"print(open("data").read().replace(a="x", b="y"))"#,
         r#"print(open("data").read().split(",", 1, 2))"#,
         r#"print(open("data").read().splitlines(True, False))"#,
-        r#"print(open("data").read().splitlines(keepends=True))"#,
-        r#"print(open("data").read().split(sep=","))"#,
     ] {
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
@@ -1896,7 +1998,7 @@ fn set_algebra_and_value_copies_decide_through_the_generic_rule() -> Result<()> 
     for source in [
         "print(set().union())",
         "print(set().union({1}, other={2}))",
-        "print(open('data').read().hex(sep='-'))",
+        "print(open('data').read().hex(separator='-'))",
         "import os; print(os.path.union('data'))",
     ] {
         let py = f.ast("py", source)?;
@@ -3077,7 +3179,6 @@ fn python_version_reports_have_no_file_or_stream_input() -> Result<()> {
 fn python_report_summaries_reject_other_receivers_bounds_and_streams() -> Result<()> {
     let f = Fixture::new()?;
     for stmt in [
-        "print(text.splitlines(keepends=True)[:5])",
         "print(statistics.quantiles(counts))",
         "print(statistics.quantiles(counts, 10))",
         "print(statistics.quantiles(counts, n=-1))",
@@ -4857,6 +4958,7 @@ fn python_search_split_and_codec_methods_decide_through_call_pure() -> Result<()
         r#"print(open("data").read().translate())"#,
         r#"print(open("data").read().translate({}, {}))"#,
         r#"print(open("data").read().find("x", start=0))"#,
+        r#"print(open("data").read().decode(errors="strict", encoding="utf-8"))"#,
         r#"print(os.path.find("x"))"#,
     ] {
         let tree = f.ast("py", code)?;
@@ -4955,8 +5057,10 @@ fn python_split_and_class_constructors_decide_through_call_pure() -> Result<()> 
         );
     }
     // A pure split in a guard stays decidable, but a read through
-    // one in a guard, a wrong arity, a keyword, an attribute
-    // receiver, the wrong class, or a rebound class stays opaque.
+    // one in a guard, a wrong arity, an attribute receiver, the
+    // wrong class, or a rebound class stays opaque. Named
+    // arguments decide through `call_pure`, as in
+    // `python_keyword_value_methods_decide_through_call_pure`.
     let tree = f.ast("py", "if 'a b'.split():\n    print(1)")?;
     assert_eq!(tree["stmts"][0]["op"], "if");
     for code in [
@@ -4964,8 +5068,6 @@ fn python_split_and_class_constructors_decide_through_call_pure() -> Result<()> 
         "for line in open('data').read().splitlines(True):\n    print(line)",
         r#"print(open("data").read().split(",", 1, 2))"#,
         r#"print(open("data").read().splitlines(True, False))"#,
-        r#"print(open("data").read().split(sep=","))"#,
-        r#"print(open("data").read().splitlines(keepends=True))"#,
         r#"print(os.path.split("x"))"#,
         r#"print(bytes.fromhex())"#,
         r#"print(bytes.fromhex("ff", "00"))"#,

@@ -3488,6 +3488,72 @@ fn metadata_read(bindings: &Bindings, expr: &Expr) -> Result<Value> {
     Ok(Value::PathRead { path })
 }
 
+/// The keyword forms of the value-only methods that accept named
+/// arguments, as `(method, keyword, argument position)`: the keyword
+/// binds the argument at that position, so the call is accepted only
+/// when the keyword positions increase above the positional
+/// arguments, with no position named twice. An unmentioned position
+/// takes its CPython default and contributes no value. The keyword
+/// values decide through the one generic `call_pure` rule alongside
+/// the receiver and the positional arguments, in argument order.
+/// Only `encode`/`decode`, `expandtabs`, `hex`, `split`/`rsplit` and
+/// `splitlines` name keywords; every other method, an unknown
+/// keyword, or a `**` unpacking stays opaque. A bound file handle
+/// or `Path` value is not a string or bytes value, so it never
+/// reaches this gate.
+fn method_keywords(
+    bindings: &Bindings,
+    attr: &ast::ExprAttribute,
+    args: &[Expr],
+    keywords: &[ast::Keyword],
+) -> Option<Result<Value>> {
+    if keywords.is_empty() || matches!(&*attr.value, Expr::Attribute(_)) {
+        return None;
+    }
+    if let Expr::Name(recv) = attr.value.as_ref()
+        && lookup(bindings, recv.id.as_str()).is_some()
+    {
+        return None;
+    }
+    fn position(method: &str, keyword: &str) -> Option<usize> {
+        Some(match (method, keyword) {
+            ("encode" | "decode", "encoding") => 0,
+            ("encode" | "decode", "errors") => 1,
+            ("expandtabs", "tabsize") => 0,
+            ("hex", "sep") => 0,
+            ("hex", "bytes_per_sep") => 1,
+            ("split" | "rsplit", "sep") => 0,
+            ("split" | "rsplit", "maxsplit") => 1,
+            ("splitlines", "keepends") => 0,
+            _ => return None,
+        })
+    }
+    let method = attr.attr.as_str();
+    let mut slots: Vec<Option<&Expr>> = args.iter().map(Some).collect();
+    let mut previous: Option<usize> = None;
+    for kw in keywords {
+        let pos = position(method, kw.arg.as_deref()?)?;
+        if pos < slots.len() || previous.is_some_and(|prev| pos <= prev) {
+            // The argument is already bound, positionally or by an
+            // earlier keyword.
+            return None;
+        }
+        previous = Some(pos);
+        slots.resize(pos + 1, None);
+        slots[pos] = Some(&kw.value);
+    }
+    let mut inputs = vec![value(bindings, &attr.value)];
+    for slot in slots.into_iter().flatten() {
+        inputs.push(value(bindings, slot));
+    }
+    Some(
+        inputs
+            .into_iter()
+            .collect::<Result<Vec<_>>>()
+            .map(|args| Value::CallPure { args }),
+    )
+}
+
 fn method(
     bindings: &Bindings,
     attr: &ast::ExprAttribute,
@@ -3549,7 +3615,25 @@ fn method(
             return metadata_read(bindings, path);
         }
         (_, _, []) => (),
-        _ => bail!("unsupported Python keyword"),
+        // Keyword forms of the value-only methods that accept
+        // named arguments: `encode`/`decode` take `encoding` and
+        // `errors`, `expandtabs` takes `tabsize`, `hex` takes
+        // `sep` and `bytes_per_sep`, `split`/`rsplit` take `sep`
+        // and `maxsplit`, and `splitlines` takes `keepends`. A
+        // keyword value is an ordinary value expression, so it
+        // decides through the one generic `call_pure` rule
+        // alongside the receiver and the positional arguments,
+        // exactly as the positional forms do. A keyword that
+        // duplicates a positional argument, an unknown keyword, a
+        // `**` unpacking, or a call on an attribute receiver stays
+        // opaque, as does a keyword on a bound file or `Path`
+        // value, which the bound gate below owns.
+        _ => {
+            if let Some(inputs) = method_keywords(bindings, attr, args, keywords) {
+                return inputs;
+            }
+            bail!("unsupported Python keyword")
+        }
     }
     // A bound name can be a file handle (`f = open(...)`, then `f.read()`)
     // or a `Path` value (`p = Path('d') / 'f'`, then `p.read_text()`).

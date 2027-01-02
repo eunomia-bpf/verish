@@ -61,6 +61,47 @@ def assemblySeq (meth : String) (args : Ast) : Bool :=
   | .seq xs => assemblyList meth xs
   | _ => false
 
+/-- The argument position of a keyword on a value-only method that
+accepts named arguments in CPython: `encode`/`decode` take
+`encoding` and `errors`, `expandtabs` takes `tabsize`, `hex` takes
+`sep` and `bytes_per_sep`, `split`/`rsplit` take `sep` and
+`maxsplit`, and `splitlines` takes `keepends`. A keyword binds the
+argument at its position, so the call is accepted only when every
+position below the highest named one is covered exactly once; a
+keyword that duplicates a positional argument, an unknown keyword,
+or a `**` unpacking stays refused. Every other method names no
+keyword. -/
+def methodKeywordPos : String → String → Option Nat
+  | "encode", "encoding" => some 0
+  | "decode", "encoding" => some 0
+  | "encode", "errors" => some 1
+  | "decode", "errors" => some 1
+  | "expandtabs", "tabsize" => some 0
+  | "hex", "sep" => some 0
+  | "hex", "bytes_per_sep" => some 1
+  | "split", "sep" => some 0
+  | "rsplit", "sep" => some 0
+  | "split", "maxsplit" => some 1
+  | "rsplit", "maxsplit" => some 1
+  | "splitlines", "keepends" => some 0
+  | _, _ => none
+
+/-- Whether a call's keyword list names increasing positions of
+`meth`: each keyword names a position above the positional
+arguments and above the previous keyword, so no position is named
+twice. An unmentioned position takes its default and contributes no
+value. `methodKeywordPos` decides the positions, so an unknown
+keyword, a `**` unpacking, or a duplicate stays refused. -/
+def methodKeywordsOk : String → Nat → List Ast → Bool
+  | _, _, [] => true
+  | meth, n, kw :: rest =>
+    match kw with
+    | .node .keyword_ [.ident k, _] _ =>
+      match methodKeywordPos meth (text k) with
+      | some pos => n ≤ pos && methodKeywordsOk meth (pos + 1) rest
+      | none => false
+    | _ => false
+
 /-- Whether `e` is a call to the `set` builtin, whose iterable the
 `sorted(..., reverse=...)` arm keeps behind the Rust frontend's
 line-set gate. -/
@@ -795,8 +836,28 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         if !values.isEmpty && values.length == kws.length
         then some (.callPure (values.map Prod.snd))
         else none
-    | .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq []] _ =>
-      match text meth, args with
+    | .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq kws] _ =>
+      if !kws.isEmpty && !isAttribute recv && methodKeywordsOk (text meth) args.length kws
+          && !match recv with
+            | .node .Name (.ident x :: _) _ => match Γ.lookup (text x) with
+                | some (.file _ _) => true
+                | some (.path _) => true
+                | _ => false
+            | _ => false then
+        -- Keyword forms of the value-only methods that accept named
+        -- arguments: a keyword binds the argument at its position,
+        -- so the receiver and every positional and keyword value
+        -- decide through the one generic `callPure` rule, in
+        -- argument order, exactly as the positional forms do. A
+        -- bound file handle or `Path` value is not a string or
+        -- bytes value, so its keyword forms stay refused below.
+        match (expr Γ n recv), (args.mapM (expr Γ n)),
+            (kws.mapM fun kw => match kw with
+              | .node .keyword_ [_, v] _ => expr Γ n v
+              | _ => none) with
+        | some v, some as, some ks => some (.callPure (v :: as ++ ks))
+        | _, _, _ => none
+      else match text meth, args with
       | "read", [] => target Γ n false recv
       -- Existence and type are weaker than the size and identity
       -- metadata, so the same read gate covers them.
@@ -871,30 +932,31 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         -- name, a qualified or attribute receiver, a keyword or a
         -- count outside the table stays refused, and any other
         -- receiver falls through to the arms below.
-        let classArgs : Option PyExpr :=
-          match recv with
-          | .node .Name (.ident cls :: _) _ =>
-              if (Γ.lookup (text cls)).isNone &&
-                  classValueAritySeq (text cls) meth (.seq args) then
-                (args.mapM (expr Γ n)).map .callPure
-              else none
-          | _ => none
-        match classArgs with
-        | some v => some v
-        | none =>
-          if (["keys", "values", "items"].contains meth && args.isEmpty ||
-              meth == "get" && (args.length == 1 || args.length == 2)) &&
-              !isAttribute recv then
-            match expr Γ n recv with
-            | some v => match v with
-              | .var _ | .callPure _ | .pathRead _ =>
-                  (args.mapM (expr Γ n)).map fun as => .callPure (v :: as)
-              | _ => none
-            | none => none
-          else if (assemblyList meth args || stringValueAritySeq meth (.seq args))
-              && !isAttribute recv then
-            (expr Γ n recv).bind fun v => (args.mapM (expr Γ n)).map fun as => .callPure (v :: as)
-          else none
+        if !kws.isEmpty then none else
+          let classArgs : Option PyExpr :=
+            match recv with
+            | .node .Name (.ident cls :: _) _ =>
+                if (Γ.lookup (text cls)).isNone &&
+                    classValueAritySeq (text cls) meth (.seq args) then
+                  (args.mapM (expr Γ n)).map .callPure
+                else none
+            | _ => none
+          match classArgs with
+          | some v => some v
+          | none =>
+            if (["keys", "values", "items"].contains meth && args.isEmpty ||
+                meth == "get" && (args.length == 1 || args.length == 2)) &&
+                !isAttribute recv then
+              match expr Γ n recv with
+              | some v => match v with
+                | .var _ | .callPure _ | .pathRead _ =>
+                    (args.mapM (expr Γ n)).map fun as => .callPure (v :: as)
+                | _ => none
+              | none => none
+            else if (assemblyList meth args || stringValueAritySeq meth (.seq args))
+                && !isAttribute recv then
+              (expr Γ n recv).bind fun v => (args.mapM (expr Γ n)).map fun as => .callPure (v :: as)
+            else none
     | _ => none
 end
 
@@ -983,7 +1045,7 @@ def effect (Γ : Scope) (n : Nat) (e : Ast) : Option PyExpr :=
       else expr Γ n e
     else none
   | .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq kws] _ =>
-    if !kws.isEmpty then none
+    if !kws.isEmpty then expr Γ n e
     else match text meth, args with
     | "readline", [] => target Γ n false recv
     | "write", [d] =>
@@ -1086,6 +1148,7 @@ def pureTest : Nat → Ast → Bool
     (["strip", "lower", "upper"].contains (text meth) ||
       (assemblySeq (text meth) args && !isAttribute recv) ||
       (stringValueAritySeq (text meth) args && !isAttribute recv) ||
+      (methodKeywordsOk (text meth) (assemblySeqLen args) (seqOf kws) && !isAttribute recv) ||
       (match recv with
        | .node .Name (.ident cls :: _) _ =>
          classValueAritySeq (text cls) (text meth) args

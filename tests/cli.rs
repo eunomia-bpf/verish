@@ -757,9 +757,7 @@ fn unsupported_python_reports_reject_the_whole_program() -> Result<()> {
     let f = Fixture::new()?;
     for expr in [
         "body.split(',', 1, 2)",
-        "body.split(sep=',')",
         "body.splitlines(True, False)",
-        "body.splitlines(keepends=True)",
         "unknown().split()",
         "json.load(stream)",
         "json.load(open('data', 'w'))",

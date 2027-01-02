@@ -172,7 +172,10 @@ private def rejects (src : String) : Bool := (translate src).isNone
 -- `split` and `splitlines` take value arguments only: the receiver
 -- and every argument decide through the generic `callPure` rule, as
 -- for the other string methods, so a read in any input reaches the
--- checker. A wrong arity, a keyword or an attribute receiver stays
+-- checker. A wrong arity or an attribute receiver stays refused.
+-- Named arguments bind the position they name, so `sep=`,
+-- `maxsplit=` and `keepends=` decide through the same rule; a
+-- keyword out of position, a duplicate or an unknown keyword stays
 -- refused.
 #guard accepts "print(open('a.txt').read().split())" ["read w/a.txt", "flow w/a.txt __stdout__"]
 #guard accepts "print(open('a.txt').read().split(sep, 1))" ["read w/a.txt", "flow w/a.txt __stdout__"]
@@ -180,12 +183,22 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "print(open('a.txt').read().splitlines(open('b.txt').read()))"
   ["read w/a.txt", "read w/b.txt", "flow w/a.txt __stdout__", "flow w/b.txt __stdout__"]
 #guard accepts "if 'a b'.split():\n    pass" []
+#guard accepts "if 'a b'.split(sep=','):\n    pass" []
 #guard rejects "if open('a.txt').read().split():\n    pass"
+#guard rejects "if open('a.txt').read().split(sep=','):\n    pass"
 #guard rejects "print(open('a.txt').read().split(',', 1, 2))"
 #guard rejects "print(open('a.txt').read().splitlines(True, False))"
-#guard rejects "print(open('a.txt').read().split(sep=','))"
-#guard rejects "print(open('a.txt').read().splitlines(keepends=True))"
+#guard accepts "print(open('a.txt').read().split(sep=','))" ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(open('a.txt').read().split(sep=',', maxsplit=1))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(open('a.txt').read().splitlines(keepends=True))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard rejects "print(open('a.txt').read().split(maxsplit=1, sep=','))"
+#guard rejects "print(open('a.txt').read().split(sep=',', sep=';'))"
+#guard rejects "print(open('a.txt').read().split(sep=',' , **rest))"
+#guard rejects "print(open('a.txt').read().splitlines(keepends=True, extra=1))"
 #guard rejects "print(os.path.split('x'))"
+#guard rejects "print(os.path.split(sep=','))"
 -- Value-only class constructors on a bare type name carry no effect
 -- of their own: every argument decides through the generic
 -- `callPure` rule, exactly as a value-only builtin does. A wrong
@@ -214,9 +227,14 @@ private def rejects (src : String) : Bool := (translate src).isNone
   ["read w/a.txt", "flow w/a.txt __stdout__"]
 #guard accepts "print(open('a.txt').read().lower().expandtabs(4))"
   ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(open('a.txt').read().lower().expandtabs(tabsize=4))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(open('a').read().expandtabs(tabsize=open('b').read()))"
+  ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
 #guard rejects "print(open('a.txt').read().lower(1))"
 #guard rejects "print(open('a.txt').read().expandtabs(1, 2))"
-#guard rejects "print(open('a.txt').read().expandtabs(tabsize=4))"
+#guard rejects "print(open('a.txt').read().expandtabs(tabsize=4, size=2))"
+#guard rejects "print(open('a.txt').read().expandtabs(4, tabsize=8))"
 #guard accepts "print(max(open('a.txt').read().splitlines(), key=lambda s: s))"
   ["read w/a.txt", "flow w/a.txt __stdout__"]
 #guard rejects "print(sorted(rows, key=lambda r: other))"
@@ -936,7 +954,15 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "print(open('a').read().rsplit(',', 1))" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "print(open('a').read().encode())" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "print(open('a').read().encode('utf-8', 'strict'))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().encode(encoding='utf-8'))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().encode(errors='strict'))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().decode(errors='strict'))" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "print(open('a').read().encode(errors='strict', encoding='utf-8'))"
+#guard rejects "print(open('a').read().encode('utf-8', encoding='utf-8'))"
 #guard accepts "print(open('a').read().decode())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().hex(sep=' ', bytes_per_sep=1))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(open('a').read().hex(bytes_per_sep=1))" ["read w/a", "flow w/a __stdout__"]
+#guard rejects "print(open('a').read().hex(bytes_per_sep=1, sep=' '))"
 #guard accepts "print(open('a').read().translate({}))" ["read w/a", "flow w/a __stdout__"]
 #guard rejects "if open('a').read().find('x') >= 0:\n    print(1)"
 #guard rejects "for x in open('a').read().rsplit():\n    print(x)"
