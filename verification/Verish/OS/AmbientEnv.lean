@@ -127,6 +127,13 @@ theorem evalWord_extends {e e' : List (String × String)} (h : Extends e e') :
         have hkv : e'.find? (fun kv => kv.1 == name) = some kv := h name kv hf
         simp only [evalWord, hf, hkv] at he ⊢
         exact he
+    | quote name =>
+      cases hf : e.find? (fun kv => kv.1 == name) with
+      | none => simp [evalWord, hf] at he
+      | some kv =>
+        have hkv : e'.find? (fun kv => kv.1 == name) = some kv := h name kv hf
+        simp only [evalWord, hf, hkv] at he ⊢
+        exact he
     | indirect name =>
       cases hf : e.find? (fun kv => kv.1 == name) with
       | none => simp [evalWord, hf] at he

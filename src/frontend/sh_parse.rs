@@ -73,6 +73,14 @@ pub enum Word {
         upper: bool,
         all: bool,
     },
+    /// A `${name@Q}` quoting expansion: the value printed as Bash
+    /// would print it, in single quotes, with a `'` written as
+    /// `'\''` and a byte below 0x20 or 0x7f written as `\xHH`.
+    /// A pure function of the bound value, so the checker decides
+    /// it from the environment it binds.
+    Quote {
+        name: String,
+    },
     /// A `${!name}` indirect expansion: the value of the variable
     /// named by the value of `name`. The name must be a plain
     /// identifier, so the checker can decide it from the two
@@ -2484,6 +2492,7 @@ fn substitute(word: &Word, args: &[Word]) -> Result<Word> {
         | Word::Length { .. }
         | Word::Sub { .. }
         | Word::Case { .. }
+        | Word::Quote { .. }
         | Word::Indirect { .. } => Ok(word.clone()),
         Word::Default {
             name,
@@ -2542,6 +2551,7 @@ fn mentions(word: &Word, var: &str) -> bool {
         | Word::Length { name }
         | Word::Sub { name, .. }
         | Word::Case { name, .. }
+        | Word::Quote { name }
         | Word::Indirect { name } => name == var,
         Word::Split(word) => mentions(word, var),
         Word::Concat(parts) => parts.iter().any(|part| mentions(part, var)),

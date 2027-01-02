@@ -36,6 +36,11 @@ inductive Word : Type where
   `@U` forms; `all` distinguishes the doubled and `@` forms,
   which convert every character rather than only the first. -/
   | case : String → Bool → Bool → Word
+  /-- `${name@Q}`: the value printed as Bash would print it, in
+  single quotes, with a `'` written as `'\''` and a byte below
+  0x20 or 0x7f written as `\xHH`. A pure function of the value,
+  so it is decided from the binding it names. -/
+  | quote : String → Word
   /-- `${!name}`: the value of the variable named by the value of
   `name`. Both bindings must be present for a single result. -/
   | indirect : String → Word

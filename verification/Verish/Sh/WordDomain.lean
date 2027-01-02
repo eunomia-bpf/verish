@@ -31,6 +31,34 @@ def substr (s : String) (offset : Int) (length : Option Int) : String :=
     | none => n
   ((s.drop lo.toNat).take (hi.toNat - lo.toNat)).toString
 
+/-- Two hex digits for a byte, as Bash prints them after `\x`. -/
+def hex2 (n : Nat) : List Char :=
+  let ds := Nat.toDigits 16 n
+  List.drop (ds.length - 1) ('0' :: ds)
+
+/-- Quoting of a value, as Bash prints `${name@Q}`: a single-quoted
+string, with each `'` written as `'\''` and each byte below 0x20
+or 0x7f written as `\xHH`, with two hex digits. A value holding a
+character at or above 0x80 has no single answer: Bash prints a
+valid multi-byte character raw in a UTF-8 locale and escapes each
+byte in a `C` locale, and the checker knows no locale, so it
+stays undecided. -/
+def quoteMap (s : String) : Option String :=
+  if s.toList.any fun c => c.toNat >= 0x80 then none
+  else some ("'" ++ String.ofList (s.toList.flatMap fun c =>
+    if c == '\'' then "'\\''".toList
+    else if c.toNat < 0x20 || c.toNat >= 0x7f then
+      '\\' :: 'x' :: hex2 c.toNat
+    else [c]) ++ "'")
+
+#guard quoteMap "" = some "''"
+#guard quoteMap "abc" = some "'abc'"
+#guard quoteMap "a b" = some "'a b'"
+#guard quoteMap "a'b" = some "'a'\\''b'"
+#guard quoteMap "a\x01b" = some "'a\\x01b'"
+#guard quoteMap "a\x09b" = some "'a\\x09b'"
+#guard quoteMap "a\x7fb" = some "'a\\x7fb'"
+
 /-- Case conversion of a value: `upper` selects upper case, `all`
 converts every character rather than only the first. -/
 def caseMap (s : String) (upper all : Bool) : String :=
@@ -125,6 +153,10 @@ def evalWord (env : List (String × String)) : Word → Option String
     match env.find? (fun kv => kv.1 == name) with
     | some kv => some (caseMap kv.2 upper all)
     | none => none
+  | .quote name =>
+    match env.find? (fun kv => kv.1 == name) with
+    | some kv => quoteMap kv.2
+    | none => none
   | .indirect name =>
     match env.find? (fun kv => kv.1 == name) with
     | some kv =>
@@ -135,6 +167,14 @@ def evalWord (env : List (String × String)) : Word → Option String
   | .split w => (evalWord env w).filter oneWord
   | .opaqueWord _ => none
 
+theorem evalWord_quote_set (env : List (String × String)) (name val : String)
+    (hf : env.find? (fun kv => kv.1 == name) = some (name, val)) :
+    evalWord env (.quote name) = quoteMap val := by
+  simp only [evalWord, hf]
+theorem evalWord_quote_unset (env : List (String × String)) (name : String)
+    (hf : env.find? (fun kv => kv.1 == name) = none) :
+    evalWord env (.quote name) = none := by
+  simp only [evalWord, hf]
 theorem evalWord_default_set (env : List (String × String)) (name val : String)
     (hne : val ≠ "") (hf : env.find? (fun kv => kv.1 == name) = some (name, val)) :
     evalWord env (.default name true false (.lit "repl")) = some val ∧
@@ -240,6 +280,8 @@ def evalWordAbstract (env : Env) : Word → WordVal
     (Env.get env name).map fun xs => xs.map fun s => substr s offset length
   | .case name upper all =>
     (Env.get env name).map fun xs => xs.map fun s => caseMap s upper all
+  | .quote name =>
+    (Env.get env name).map fun xs => xs.filterMap quoteMap
   | .indirect name =>
     -- Each candidate value of `name` names a target variable; the
     -- abstract value is the union of every target's candidates,
@@ -683,6 +725,22 @@ theorem evalWord_sound_aux (env : List (String × String)) (aenv : Env)
         simp only [evalWordAbstract, hxs'] at ha
         cases ha
         simp only [List.mem_map]
+        exact ⟨kv.2, hmem, by simpa using hc⟩
+    | quote name =>
+      intro xs ha s hc
+      cases hf : env.find? (fun kv => kv.1 == name) with
+      | none => simp [evalWord, hf] at hc
+      | some kv =>
+        have hp : kv.1 = name := by
+          have := List.find?_some hf
+          simpa using this
+        have hkv : (name, kv.2) = kv := Prod.ext hp.symm rfl
+        have hsound := hs name kv.2 (by rw [hf]; rw [← hkv])
+        obtain ⟨xs', hxs', hmem⟩ := hsound
+        simp only [evalWord, hf] at hc
+        simp only [evalWordAbstract, hxs'] at ha
+        cases ha
+        rw [List.mem_filterMap]
         exact ⟨kv.2, hmem, by simpa using hc⟩
     | indirect name =>
       intro xs ha s hc

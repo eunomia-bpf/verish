@@ -2300,6 +2300,10 @@ fn case_word(name: &str, upper: bool, all: bool) -> Value {
     json!({"case": {"name": name, "upper": upper, "all": all}})
 }
 
+fn quote_word(name: &str) -> Value {
+    json!({"quote": {"name": name}})
+}
+
 #[test]
 fn parameter_substrings_and_case_stay_in_the_ir_for_the_checker() -> Result<()> {
     let f = Fixture::new()?;
@@ -2359,6 +2363,35 @@ fn parameter_substrings_and_case_stay_in_the_ir_for_the_checker() -> Result<()> 
         f.ast("sh", "show() { for f in x; do cat $1; done; }; show ${f^^}")?["op"],
         "opaque"
     );
+    // `${name@Q}` quotes the bound value as Bash would print it, a
+    // pure function of the value, so it keeps its shape for every
+    // name, including inside a function body, where positional
+    // substitution leaves it unchanged.
+    for (code, arg) in [
+        ("cat ${f@Q}", quote_word("f")),
+        ("for f in data; do cat ${f@Q}; done", quote_word("f")),
+        (
+            "cat pre${f@Q}post",
+            json!({"concat": [
+                {"lit": "pre"},
+                quote_word("f"),
+                {"lit": "post"},
+            ]}),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        if tree["op"] == "for_in" {
+            assert_eq!(tree["body"]["args"][0], json!({"split": arg}), "{code}");
+        } else {
+            assert_eq!(tree["args"][0], json!({"split": arg}), "{code}");
+        }
+    }
+    let tree = f.ast("sh", "show() { cat ${f@Q}; }; show x")?;
+    assert_eq!(tree["right"]["args"][0], json!({"split": quote_word("f")}));
+    assert_eq!(
+        f.ast("sh", "show() { for f in x; do cat $1; done; }; show ${f@Q}")?["op"],
+        "opaque"
+    );
     // Arithmetic bounds, a missing bound and a case form with a
     // pattern stay opaque. `${f:-2}` is a default form, not a
     // substring, and keeps its default shape.
@@ -2375,12 +2408,13 @@ fn parameter_substrings_and_case_stay_in_the_ir_for_the_checker() -> Result<()> 
         "cat ${f^#}",
         // Other `@` operators are not case conversions, and the
         // `@` forms take exactly one upper- or lower-case letter.
-        "cat ${f@Q}",
         "cat ${f@E}",
         "cat ${f@u}",
         "cat ${f@}",
         "cat ${f@UU}",
         "cat ${f@Lx}",
+        "cat ${f@Qx}",
+        "cat ${1@Q}",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }

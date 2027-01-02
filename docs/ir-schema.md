@@ -70,7 +70,9 @@ a list of words or `opaque_word` for a reason. A `default` word carries a
 `name`, `prefix`, `longest` and literal `pattern`; a `subst` word a
 `name`, `all` and literal `pattern` with a general `replacement` word;
 a `length` word a `name`; a `sub` word a `name`, integer `offset` and optional integer
-`length`; a `case` word a `name`, `upper` and `all`; an `indirect`
+`length`; a `case` word a `name`, `upper` and `all`; a `quote` word a
+`name` for `${name@Q}`, whose value is printed as Bash would
+print it; an `indirect`
 word a `name` whose value names the target variable. A `split` word
 has the word that has an expansion without quotes, and its value must be one
 word for Bash. The checker

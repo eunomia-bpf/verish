@@ -139,9 +139,12 @@ partial def parseWord : Json → Option Sh.Word
                       | some name => some (Sh.Word.case name (J.bool? c "upper" false) (J.bool? c "all" false))
                       | none => none
                     | none =>
-                      match J.field? j "indirect" with
-                      | some i => (J.str? i "name").map Sh.Word.indirect
-                      | none => ((J.field? j "split").bind parseWord).map Sh.Word.split
+                      match J.field? j "quote" with
+                      | some q => (J.str? q "name").map Sh.Word.quote
+                      | none =>
+                        match J.field? j "indirect" with
+                        | some i => (J.str? i "name").map Sh.Word.indirect
+                        | none => ((J.field? j "split").bind parseWord).map Sh.Word.split
 
 /-- Parse a redirection kind from the v1 contract. -/
 def parseRedirKind : String → Sh.RedirKind

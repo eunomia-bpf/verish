@@ -552,21 +552,27 @@ fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
     if chars.peek() == Some(&'@') {
         // The `@` case conversions: `${name@U}` converts every
         // character to upper case and `${name@L}` to lower case.
-        // Any other `@` operator (quoting, prompt expansion, key
-        // binding, attribute listing) is a different expansion
-        // and stays unsupported.
+        // `${name@Q}` quotes the value as Bash would print it, a
+        // pure function of the bound value. Any other `@` operator
+        // (prompt expansion, key binding, attribute listing) is a
+        // different expansion and stays unsupported.
         chars.next();
-        let upper = match chars.next() {
-            Some('U') => true,
-            Some('L') => false,
-            _ => return Err(anyhow::anyhow!("unsupported expansion")),
-        };
+        let op = chars.next();
         ensure!(chars.next() == Some('}'), "unsupported expansion");
-        return Ok(Word::Case {
-            name,
-            upper,
-            all: true,
-        });
+        return match op {
+            Some('Q') => Ok(Word::Quote { name }),
+            Some('U') => Ok(Word::Case {
+                name,
+                upper: true,
+                all: true,
+            }),
+            Some('L') => Ok(Word::Case {
+                name,
+                upper: false,
+                all: true,
+            }),
+            _ => Err(anyhow::anyhow!("unsupported expansion")),
+        };
     }
     if matches!(chars.peek(), Some(':')) && is_substring(chars) {
         // A substring: `${name:offset}` or `${name:offset:length}`,
