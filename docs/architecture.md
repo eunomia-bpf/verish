@@ -326,6 +326,10 @@ opaque, except `grep --include` and `grep --exclude`, whose attached
 (`--include=PAT`) and separate (`--include PAT`) filename patterns name
 no file and are consumed in any position. A missing, empty or
 option-like pattern, and every other long `grep` option, stay opaque.
+The value of `grep -e` is a pattern, so it is accepted even when it
+looks like a flag, and after `--` the first word is the pattern unless
+`-e` already supplied one; a dash-leading file operand after `--`
+stays opaque.
 `sort -o out data` is accepted with a separate output path only.
 
 `tee` and `touch` also take only literal arguments in the frontend and

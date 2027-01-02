@@ -104,8 +104,11 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("grep", ["-flist", "data"]), ("grep", ["-r", "a"]), ("grep", ["-", "data"]),
     ("grep", ["-ea", "data"]), ("uniq", ["-", "out"]), ("uniq", ["-cf", "1", "data", "out"]),
     ("grep", ["--include"]), ("grep", ["--exclude"]), ("grep", ["--include="]),
-    ("grep", ["--exclude="]), ("grep", ["--include", "-n", "a", "data"]),
+    ("grep", ["--exclude="]),     ("grep", ["--include", "-n", "a", "data"]),
     ("grep", ["--include", "--exclude", "a", "data"]),
+    ("grep", ["--", "a", "-data"]), ("grep", ["-e", "a", "--", "-data"]),
+    ("grep", ["-A", "-x", "data"]), ("grep", ["-e"]), ("grep", ["--"]),
+    ("rg", ["-e", "a", "--", "-data"]),
     ("grep", ["--include", "", "a", "data"]),
     ("grep", ["--include=-x", "a", "data"]),
     ("grep", ["--include=-n", "a", "data"]),
@@ -148,6 +151,10 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("sort", ["-rn", "data"]), ("sort", ["-t,", "-k2,2nr", "data", "-o", "out"]),
     ("sort", ["-t", "-", "-k", "2", "data"]), ("wc", ["-lc", "data"]),
     ("grep", ["-nE", "-A", "1", "a", "data"]), ("grep", ["-e", "a", "-m1", "data"]),
+    ("grep", ["-e", "--policy", "out/help"]),
+    ("grep", ["-h", "--", "--checker", "out/check-help", "out/bench-help"]),
+    ("grep", ["-e", "-n", "data"]), ("grep", ["-e", "a", "--", "data"]),
+    ("rg", ["-e", "--policy", "data"]),
     ("grep", ["-rh", "a", "dir"]), ("grep", ["--", "a", "data"]), ("uniq", ["-c"]),
     ("grep", ["--include", "*.rs", "a", "data"]),
     ("grep", ["--include=*.rs", "a", "data"]), ("grep", ["--exclude=*.log", "a", "data"]),
@@ -226,7 +233,12 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     (["-e", "--exclude", "a", "data"],
       [OsEvent.read ["w", "a"], OsEvent.read ["w", "data"]]),
     (["-m", "1", "-e", "--include=x", "--include=y", "data"],
-      [OsEvent.read ["w", "data"]])].all
+      [OsEvent.read ["w", "data"]]),
+    (["-e", "--policy", "out/help"], [OsEvent.read ["w", "out", "help"]]),
+    (["-h", "--", "--checker", "out/check-help", "out/bench-help"],
+      [OsEvent.read ["w", "out", "check-help"], OsEvent.read ["w", "out", "bench-help"]]),
+    (["-e", "-n", "data"], [OsEvent.read ["w", "data"]]),
+    (["-e", "a", "--", "data"], [OsEvent.read ["w", "data"]])].all
   fun (args, evs) => reprStr (cmdEventsList ["w"] "grep" args) == reprStr evs
 -- Path and name inspection: `basename`/`dirname` read no file, the
 -- rest read exactly their path operands (a `stat -c` format is not
