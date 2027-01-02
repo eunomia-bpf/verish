@@ -429,26 +429,51 @@ def typeArg : Ast → Option PyExpr
   | _ => none
   termination_by a => sizeOf a
 
-/-- The one keyword-only value argument a pure builtin accepts, as a
-`(builtin, keyword, positional count)` triple: the value carries no
+/-- The keyword-only value arguments a pure builtin accepts, as a
+`(builtin, keywords, positional count)` form: each value carries no
 effect of its own beyond the value expression it names. Every other
 pairing stays refused, so this table is the only per-name fact for
 keyword forms, exactly as the arity table is for positional ones.
 `zip` alone takes no positional, as in its arity range; the others
-name the keyword's own argument. -/
-def valueKeyword : String → String → Nat → Bool
-  | "sorted", "reverse", n => n ≥ 1
-  | "sum", "start", n => n ≥ 1
-  | "enumerate", "start", n => n ≥ 1
-  | "zip", "strict", _ => true
-  | "round", "ndigits", n => n ≥ 1
+name the keyword's own argument. The decoding conversions take
+`encoding` alone or with `errors`, in either order, so the pair is
+one form; `bytes`/`bytearray` with no positional argument encode a
+constant source instead, which is the same value rule over the
+keyword values alone. -/
+def kwValueNames : String → List String → Nat → Bool
+  | "sorted", ["reverse"], n => n ≥ 1
+  | "sum", ["start"], n => n ≥ 1
+  | "enumerate", ["start"], n => n ≥ 1
+  | "zip", ["strict"], _ => true
+  | "round", ["ndigits"], n => n ≥ 1
+  | "int", ["base"], 1 => true
+  | "str", ["encoding"], 1 => true
+  | "str", ["encoding", "errors"], 1 => true
+  | "str", ["errors", "encoding"], 1 => true
+  | "bytes", ["encoding"], n => n ≤ 1
+  | "bytearray", ["encoding"], n => n ≤ 1
+  | "bytes", ["encoding", "errors"], n => n ≤ 1
+  | "bytes", ["errors", "encoding"], n => n ≤ 1
+  | "bytearray", ["encoding", "errors"], n => n ≤ 1
+  | "bytearray", ["errors", "encoding"], n => n ≤ 1
   | _, _, _ => false
 
-/-- Whether a call's keyword list is exactly one keyword-only value
-argument of its builtin, as decided by `valueKeyword`. -/
+/-- The names of a call's keyword list, or `none` for a `**`
+unpacking, which carries no name. -/
+def kwNames : Ast → Option (List String)
+  | .seq kws =>
+    kws.mapM fun kw => match kw with
+      | .node .keyword_ [.ident k, _] _ => some (text k)
+      | _ => none
+  | _ => none
+
+/-- Whether a call's keyword list is exactly the keyword-only value
+arguments of its builtin, as decided by `kwValueNames`. -/
 def kwValueCall : String → Ast → Ast → Bool
-  | f, args, .seq [.node .keyword_ [.ident k, _] _] => valueKeyword f (text k) (assemblySeqLen args)
-  | _, _, _ => false
+  | f, args, kws =>
+    match kwNames kws with
+    | some names => kwValueNames f names (assemblySeqLen args)
+    | none => false
 
 /-- Whether a `map` or `filter` callback is a fixed function with no
 inputs beyond the item: `int`, `len`, or `json.loads` on the `json`
@@ -750,7 +775,12 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
     -- gate in the Rust frontend, so it stays refused here too.
     | .node .Call [.node .Name (.ident f :: _) _, .seq args,
         .seq [.node .keyword_ [.ident k, flag] _]] _ =>
-      if text f == "sorted" && text k == "reverse" then
+      if text f == "dict" && args.isEmpty then
+        -- A single named argument is the `dict(name=value, ...)`
+        -- form; `fromkeys` is a reserved keyword of its own.
+        if text k == "fromkeys" then none
+        else (expr Γ n flag).map fun e => .callPure [e]
+      else if text f == "sorted" && text k == "reverse" then
         -- A bool-literal flag decides through the one generic
         -- `callPure` rule, as the Rust frontend does; a non-literal
         -- flag falls through to the keyword-value rule below.
@@ -764,22 +794,9 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
             | some a, some b => some (.callPure [a, b])
             | _, _ => none
           | _ => none
-        | _ => if valueKeyword (text f) (text k) args.length then
-            match args with
-            | [input] => if isSetCall input then none
-              else (args.mapM (expr Γ n)).bind fun as => (expr Γ n flag).map fun c => .callPure (as ++ [c])
-            | _ => (args.mapM (expr Γ n)).bind fun as => (expr Γ n flag).map fun c => .callPure (as ++ [c])
+        | _ => if kwValueNames (text f) ["reverse"] args.length && !isSetCall args.head! then
+            (args.mapM (expr Γ n)).bind fun as => (expr Γ n flag).map fun c => .callPure (as ++ [c])
           else none
-      else if valueKeyword (text f) (text k) args.length then
-        -- Keyword-only value arguments on pure builtins: `start`
-        -- on `sum` and `enumerate`, `strict` on `zip`, and
-        -- `ndigits` on `round` are ordinary value expressions, so
-        -- they decide through the one generic `callPure` rule
-        -- alongside the positional arguments, and a read in any of
-        -- them reaches the checker. Only the listed keyword of
-        -- each builtin is accepted, so `reverse` on `min`/`max`
-        -- and any other keyword stays refused.
-        (args.mapM (expr Γ n)).bind fun as => (expr Γ n flag).map fun c => .callPure (as ++ [c])
       else if text k == "key" && (["min", "max", "sorted"].contains (text f)) && args.length == 1
         then match flag with
         | .node .Lambda [.node .arguments_ [.seq [], .seq [param], .null, .seq [], .seq [], .null, .seq []] _, b] _ =>
@@ -793,6 +810,36 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
             | _, _ => none
           | _ => none
         | _ => none
+      else if kwValueNames (text f) [text k] args.length then
+        -- Keyword-only value arguments on pure builtins: `start`
+        -- on `sum` and `enumerate`, `strict` on `zip`, `ndigits`
+        -- on `round`, `base` on `int` and `encoding` on `str`,
+        -- `bytes` and `bytearray` are ordinary value expressions,
+        -- so they decide through the one generic `callPure` rule
+        -- alongside the positional arguments, and a read in any of
+        -- them reaches the checker. Only the listed keyword of
+        -- each builtin is accepted, so `reverse` on `min`/`max`
+        -- and any other keyword stays refused. The two-keyword
+        -- `encoding`/`errors` pair keeps its own arm below.
+        (args.mapM (expr Γ n)).bind fun as => (expr Γ n flag).map fun c => .callPure (as ++ [c])
+      else none
+    -- The `encoding`/`errors` pair on the decoding conversions,
+    -- in either order: both values decide through the one generic
+    -- `callPure` rule alongside the positional argument, exactly
+    -- as the single-keyword forms do. `str` keeps its one
+    -- positional argument; `bytes`/`bytearray` take zero or one,
+    -- encoding a constant source when none is given. Two named
+    -- arguments on `dict` are the `dict(name=value, ...)` form,
+    -- with distinct, non-`fromkeys` names.
+    | .node .Call [.node .Name (.ident f :: _) _, .seq args,
+        .seq [.node .keyword_ [.ident k1, v1] _,
+          .node .keyword_ [.ident k2, v2] _]] _ =>
+      if text f == "dict" && args.isEmpty then
+        if text k1 == text k2 || text k1 == "fromkeys" || text k2 == "fromkeys" then none
+        else (expr Γ n v1).bind fun c1 => (expr Γ n v2).map fun c2 => .callPure [c1, c2]
+      else if kwValueNames (text f) [text k1, text k2] args.length then
+        (args.mapM (expr Γ n)).bind fun as =>
+          (expr Γ n v1).bind fun c1 => (expr Γ n v2).map fun c2 => .callPure (as ++ [c1, c2])
       else none
     -- `dict(name=value, ...)` with only named arguments builds a
     -- mapping from those values: each value decides through the
@@ -802,9 +849,8 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
     -- duplicate name, and `fromkeys` is a reserved `dict`
     -- keyword with its own form, not a mapping key.
     | .node .Call [.node .Name (.ident f :: _) _, .seq [], .seq kws] _ =>
-      if text f != "dict" || kws.isEmpty then none
-      else
-        let values := kws.filterMap (fun kw => match kw with
+      if text f != "dict" || kws.isEmpty then none else
+      let values := kws.filterMap (fun kw => match kw with
           | .node .keyword_ [.ident key, v] _ =>
             if text key != "fromkeys" && (kws.filter fun other => match other with
                 | .node .keyword_ [.ident otherKey, _] _ => text otherKey == text key
