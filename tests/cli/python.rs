@@ -4256,30 +4256,12 @@ fn python_single_argument_conversions_decide_through_call_pure() -> Result<()> {
     // `call_pure` rule and a read in any argument reaches the
     // checker. The shell-embedded form lowers identically.
     for (code, expected) in [
-        (
-            r#"print(chr(open("a").read()))"#,
-            pure(vec![file("a")]),
-        ),
-        (
-            r#"print(ord(open("a").read()))"#,
-            pure(vec![file("a")]),
-        ),
-        (
-            r#"print(hex(open("a").read()))"#,
-            pure(vec![file("a")]),
-        ),
-        (
-            r#"print(oct(open("a").read()))"#,
-            pure(vec![file("a")]),
-        ),
-        (
-            r#"print(bin(open("a").read()))"#,
-            pure(vec![file("a")]),
-        ),
-        (
-            r#"print(round(open("a").read()))"#,
-            pure(vec![file("a")]),
-        ),
+        (r#"print(chr(open("a").read()))"#, pure(vec![file("a")])),
+        (r#"print(ord(open("a").read()))"#, pure(vec![file("a")])),
+        (r#"print(hex(open("a").read()))"#, pure(vec![file("a")])),
+        (r#"print(oct(open("a").read()))"#, pure(vec![file("a")])),
+        (r#"print(bin(open("a").read()))"#, pure(vec![file("a")])),
+        (r#"print(round(open("a").read()))"#, pure(vec![file("a")])),
         (
             r#"print(round(open("a").read(), 2))"#,
             pure(vec![file("a"), json!({"e": "lit_other"})]),
