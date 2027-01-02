@@ -14,6 +14,7 @@ inductive PyExpr : Type where
   | pathWrite : PyExpr → PyExpr → PyExpr
   | pathDelete : PyExpr → PyExpr
   | envRead : PyExpr → PyExpr
+  | stdinRead : PyExpr
   | netCall : PyExpr → Nat → PyExpr → PyExpr
   | subproc : List PyExpr → Bool → Option PyExpr → PyExpr
   | stdout : PyExpr → PyExpr

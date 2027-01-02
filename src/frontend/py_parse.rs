@@ -61,6 +61,7 @@ pub enum Value {
     PathWrite { path: Box<Value>, val: Box<Value> },
     PathDelete { path: Box<Value> },
     EnvRead { key: Box<Value> },
+    StdinRead,
     Stdout { val: Box<Value> },
     CallPure { args: Vec<Value> },
 }
@@ -3534,6 +3535,24 @@ fn method(
         }
         (_, _, []) => (),
         _ => bail!("unsupported Python keyword"),
+    }
+    // `sys.stdin.read()` / `.readline()` / `.readlines()` with no
+    // argument reads the process input, which names no file: it is
+    // a `stdin_read` whose value carries the `__stdin__` taint, so
+    // the dependency on the preceding pipeline stage stays visible.
+    // A sized read, a read on another stream, or a read through a
+    // bound name stays opaque below. The receiver must be the
+    // `sys` module itself, not a rebound name.
+    if keywords.is_empty()
+        && args.is_empty()
+        && matches!(method, "read" | "readline" | "readlines")
+        && let Expr::Attribute(stream) = attr.value.as_ref()
+        && stream.attr.as_str() == "stdin"
+        && let Expr::Name(module) = stream.value.as_ref()
+        && module.id.as_str() == "sys"
+        && lookup(bindings, "sys").is_none()
+    {
+        return Ok(Value::StdinRead);
     }
     // A bound name can be a file handle (`f = open(...)`, then `f.read()`)
     // or a `Path` value (`p = Path('d') / 'f'`, then `p.read_text()`).

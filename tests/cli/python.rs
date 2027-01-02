@@ -3072,6 +3072,45 @@ fn python_report_summaries_preserve_data_before_literal_limits() -> Result<()> {
 }
 
 #[test]
+fn python_sys_stdin_reads_emit_stdin_read() -> Result<()> {
+    let f = Fixture::new()?;
+    for stmt in [
+        "print(sys.stdin.read())",
+        "print(sys.stdin.readline())",
+        "print(sys.stdin.readlines())",
+    ] {
+        let code = format!("import sys\n{stmt}");
+        let tree = f.ast("py", &code)?;
+        assert_eq!(
+            tree["stmts"],
+            json!([
+                {"op": "import", "module": "sys", "names": []},
+                {"op": "expr", "expr": {"e": "stdout", "val": {"e": "stdin_read"}}}
+            ]),
+            "{stmt}"
+        );
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            "{stmt}"
+        );
+    }
+    // A sized read, a bare stream, a read on another stream and a
+    // read through a bound name stay opaque.
+    for stmt in [
+        "print(sys.stdin.read(10))",
+        "print(sys.stdin)",
+        "print(sys.stdout.read())",
+        "s = sys.stdin\nprint(s.read())",
+    ] {
+        let code = format!("import sys\n{stmt}");
+        let tree = f.ast("py", &code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{stmt}");
+    }
+    Ok(())
+}
+
+#[test]
 fn python_version_reports_have_no_file_or_stream_input() -> Result<()> {
     let f = Fixture::new()?;
     for attr in ["version", "version_info"] {
@@ -3109,7 +3148,9 @@ fn python_report_summaries_reject_other_receivers_bounds_and_streams() -> Result
         "print(other.version)",
         "print(sys.version_info[0])",
         "print(sys.version, file=dest)",
-        "print(sys.stdin.read())",
+        "print(sys.stdin.read(10))",
+        "print(sys.stdin)",
+        "print(sys.stdout.read())",
         "print(sys.argv)",
         "print(sys.path)",
         "sys = other",

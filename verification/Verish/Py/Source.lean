@@ -817,7 +817,32 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         else none
     | .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq []] _ =>
       match text meth, args with
-      | "read", [] => target Γ n false recv
+      -- `sys.stdin.read()` / `.readline()` / `.readlines()` with no
+      -- argument reads the process input, which names no file: a
+      -- `stdinRead` carrying the `__stdin__` taint, as in the Rust
+      -- frontend. A sized read, a read on another stream, or a read
+      -- through a bound name stays refused below.
+      | "read", [] =>
+        match recv with
+        | .node .Attribute (.node .Name (.ident m :: _) _ :: .ident o :: _) _ =>
+          match Γ.lookup (text m), text o with
+          | some .sysMod, "stdin" => some .stdinRead
+          | _, _ => target Γ n false recv
+        | _ => target Γ n false recv
+      | "readlines", [] =>
+        match recv with
+        | .node .Attribute (.node .Name (.ident m :: _) _ :: .ident o :: _) _ =>
+          match Γ.lookup (text m), text o with
+          | some .sysMod, "stdin" => some .stdinRead
+          | _, _ => none
+        | _ => none
+      | "readline", [] =>
+        match recv with
+        | .node .Attribute (.node .Name (.ident m :: _) _ :: .ident o :: _) _ =>
+          match Γ.lookup (text m), text o with
+          | some .sysMod, "stdin" => some .stdinRead
+          | _, _ => target Γ n false recv
+        | _ => target Γ n false recv
       -- Existence and type are weaker than the size and identity
       -- metadata, so the same read gate covers them.
       | "getsize", [a] | "exists", [a] | "isfile", [a] | "isdir", [a] |
@@ -1029,7 +1054,25 @@ def effect (Γ : Scope) (n : Nat) (e : Ast) : Option PyExpr :=
   | .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq kws] _ =>
     if !kws.isEmpty then none
     else match text meth, args with
-    | "readline", [] => target Γ n false recv
+    -- `sys.stdin.read()` / `.readline()` / `.readlines()` with no
+    -- argument reads the process input, which names no file: a
+    -- `stdinRead` carrying the `__stdin__` taint, as in the Rust
+    -- frontend. A sized read, a read on another stream, or a read
+    -- through a bound name stays refused below.
+    | "read", [] | "readlines", [] =>
+      match recv with
+      | .node .Attribute (.node .Name (.ident m :: _) _ :: .ident o :: _) _ =>
+        match Γ.lookup (text m), text o with
+        | some .sysMod, "stdin" => some .stdinRead
+        | _, _ => none
+      | _ => none
+    | "readline", [] =>
+      match recv with
+      | .node .Attribute (.node .Name (.ident m :: _) _ :: .ident o :: _) _ =>
+        match Γ.lookup (text m), text o with
+        | some .sysMod, "stdin" => some .stdinRead
+        | _, _ => target Γ n false recv
+      | _ => target Γ n false recv
     | "write", [d] =>
       match recv with
       | .node .Attribute (.node .Name (.ident m :: _) _ :: .ident o :: _) _ =>

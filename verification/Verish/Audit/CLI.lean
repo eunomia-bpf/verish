@@ -189,6 +189,7 @@ partial def parsePyExpr (j : Json) : Option Py.PyExpr :=
     | _, _ => none
   | some "path_delete" => (J.field? j "path" >>= parsePyExpr).map .pathDelete
   | some "env_read" => (J.field? j "key" >>= parsePyExpr).map .envRead
+  | some "stdin_read" => some .stdinRead
   | some "net_call" =>
     match J.field? j "host", J.field? j "payload" with
     | some h, some p =>

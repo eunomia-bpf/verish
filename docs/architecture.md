@@ -656,8 +656,15 @@ print(sys.version)
 print(sys.version_info)
 ```
 
-Other `sys` attributes, including `sys.stdin`, remain opaque. The frontend
-does not consult an installed interpreter to produce these reports.
+Other `sys` attributes remain opaque. The frontend does not consult an
+installed interpreter to produce these reports.
+
+A zero-argument `sys.stdin.read()`, `.readline()` or `.readlines()` lowers
+to a `stdin_read`, which names no file and so reports no event, but carries
+the `__stdin__` taint, so a value read from the process input flows to
+stdout or into a file write like a read of a file. A sized read, a bare
+`sys.stdin`, a read on another stream and a read through a bound name stay
+opaque.
 
 A print can carry any number of supported columns, including none,
 and each column decides through the same generic rule as every

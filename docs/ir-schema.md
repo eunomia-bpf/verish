@@ -123,6 +123,7 @@ another type is given.
 | `path_read`, `path_delete` | `path` |
 | `path_write` | `path`, `val` |
 | `env_read` | `key` |
+| `stdin_read` | no fields; a zero-argument `sys.stdin.read()`, `.readline()` or `.readlines()` |
 | `net_call` | `host`, numeric `port`, `payload` |
 | `subproc` | `argv` array, boolean `shell`, nullable shell tree `embedded_sh` |
 | `stdout`, `call_pure` | `val`, or `args` array |
