@@ -1411,6 +1411,22 @@ def stmts : Nat → Scope → List Ast → Nat → Bool → Option (Scope × Lis
       | .node .ImportFrom [.ident m, .seq names, .int 0, .int 0] _ =>
         if text m == "pathlib" then imports true Γ names else none
       | .node .Assign [.seq [.node .Name (.ident x :: _) _], v, _] _ => assign Γ n (text x) v
+      -- An item assignment on a plain data container decides the
+      -- container, the key and the value through the one generic
+      -- `callPure` rule, exactly as `del name[key]` and a mutator do,
+      -- and keeps the binding. `updateShared` needs exactly two
+      -- operands, so the key and the value are one inner `callPure`,
+      -- as for a multi-argument mutator. A nested receiver, a slice
+      -- key or a non-data binding stays refused.
+      | .node .Assign [.seq [.node .Subscript [.node .Name (.ident x :: _) _, key, _] _], v, _] _ =>
+        if nested then none
+        else match Γ.lookup (text x), key with
+          | some .data, .node .Slice _ _ => none
+          | some .data, _ =>
+            match expr Γ n key, expr Γ n v with
+            | some k, some d => some (Γ, [.assign (text x) (.callPure [.var (text x), .callPure [k, d]])])
+            | _, _ => none
+          | _, _ => none
       -- An annotated assignment with a value is an ordinary assignment
       -- once the annotation is a type expression; a bare annotation
       -- binds nothing. The operator is not recorded: the assignment
@@ -1429,6 +1445,17 @@ def stmts : Nat → Scope → List Ast → Nat → Bool → Option (Scope × Lis
         match expr Γ n v, ((text x, .data) :: Γ.filter fun p => p.1 != text x) with
         | some rhs, Γ' => some (Γ', [.assign (text x) (.callPure [.var (text x), rhs])])
         | _, _ => none
+      -- An augmented item assignment decides the same three parts,
+      -- with the key and the right-hand side one inner `callPure`.
+      | .node .AugAssign [.node .Subscript [.node .Name (.ident x :: _) _, key, _] _, _, v] _ =>
+        if nested then none
+        else match Γ.lookup (text x), key with
+          | some .data, .node .Slice _ _ => none
+          | some .data, _ =>
+            match expr Γ n key, expr Γ n v with
+            | some k, some d => some (Γ, [.assign (text x) (.callPure [.var (text x), .callPure [k, d]])])
+            | _, _ => none
+          | _, _ => none
       -- `del name` removes a name binding and touches no file. Drop the
       -- binding so a later use does not resolve to a stale file handle
       -- or path. `del name[key]` removes one entry from a plain data
@@ -1642,12 +1669,24 @@ def sharedParts (xs : List String) : Nat → Ast → List String
 def assignments : Nat → Ast → List (String × Ast × Bool)
   | n + 1, e =>
     match e with
+    -- An item assignment makes the key and the value parts of the
+    -- container, as a mutator argument is of its receiver: `d[k] = v`
+    -- then `l.append(x)` with `v` being `l` must reach `d` through
+    -- the sharing edges. A slice key is not a single part.
+    | .node .Assign [.seq [.node .Subscript [.node .Name (.ident x :: _) _, key, _] _], v, _] _ =>
+      match key with
+      | .node .Slice _ _ => []
+      | _ => [(text x, key, false), (text x, v, false)]
     | .node .Assign [.seq targets, v, _] _ =>
       targets.flatMap fun t => match t with
         | .node .Name (.ident x :: _) _ => [(text x, v, true)]
         | _ => ((forTargetNames t).getD []).map (·, v, false)
     | .node .AnnAssign [.node .Name (.ident x :: _) _, _, v, _] _
     | .node .AugAssign [.node .Name (.ident x :: _) _, _, v] _ => [(text x, v, true)]
+    | .node .AugAssign [.node .Subscript [.node .Name (.ident x :: _) _, key, _] _, _, v] _ =>
+      match key with
+      | .node .Slice _ _ => []
+      | _ => [(text x, key, false), (text x, v, false)]
     | .node .For (target :: iter :: rest) _ =>
       ((forTargetNames target).getD []).map (·, iter, false) ++ rest.flatMap (assignments n)
     | .node .withitem_ [ctx, .node .Name (.ident x :: _) _] _ => [(text x, ctx, false)]

@@ -417,30 +417,57 @@ impl Sharing {
 /// Each target with its value, and whether the target gets exactly this value
 /// (and not, for example, one item of it).
 fn assignments(stmts: &[Stmt], out: &mut Vec<(String, Expr, bool)>) {
-    let mut add = |target: &Expr, value: &Expr, plain: bool| {
+    fn add(out: &mut Vec<(String, Expr, bool)>, target: &Expr, value: &Expr, plain: bool) {
         let mut names = Vec::new();
         target_names(target, &mut names);
         let plain = plain && matches!(target, Expr::Name(_));
         out.extend(names.into_iter().map(|name| (name, value.clone(), plain)));
-    };
+    }
     let mut bodies: Vec<&[Stmt]> = Vec::new();
     for stmt in stmts {
         match stmt {
-            Stmt::Assign(s) => s.targets.iter().for_each(|t| add(t, &s.value, true)),
+            // An item assignment makes the key and the value parts
+            // of the container, as a mutator argument is of its
+            // receiver: `d[k] = v` then `l.append(x)` with `v`
+            // being `l` must reach `d` through the sharing edges.
+            Stmt::Assign(s) if s.targets.len() == 1 => {
+                if let Expr::Subscript(sub) = &s.targets[0]
+                    && let Expr::Name(container) = sub.value.as_ref()
+                    && !matches!(sub.slice.as_ref(), Expr::Slice(_))
+                {
+                    let name = container.id.to_string();
+                    out.push((name.clone(), sub.slice.as_ref().clone(), false));
+                    out.push((name, *s.value.clone(), false));
+                    continue;
+                }
+                add(out, &s.targets[0], &s.value, true);
+            }
+            Stmt::Assign(s) => s.targets.iter().for_each(|t| add(out, t, &s.value, true)),
             Stmt::AnnAssign(s) => {
                 if let Some(value) = &s.value {
-                    add(&s.target, value, true);
+                    add(out, &s.target, value, true);
                 }
             }
-            Stmt::AugAssign(s) => add(&s.target, &s.value, true),
+            Stmt::AugAssign(s) => {
+                if let Expr::Subscript(sub) = s.target.as_ref()
+                    && let Expr::Name(container) = sub.value.as_ref()
+                    && !matches!(sub.slice.as_ref(), Expr::Slice(_))
+                {
+                    let name = container.id.to_string();
+                    out.push((name.clone(), sub.slice.as_ref().clone(), false));
+                    out.push((name, *s.value.clone(), false));
+                } else {
+                    add(out, &s.target, &s.value, true);
+                }
+            }
             Stmt::For(s) => {
-                add(&s.target, &s.iter, false);
+                add(out, &s.target, &s.iter, false);
                 bodies.extend([&*s.body, &*s.orelse]);
             }
             Stmt::With(s) => {
                 for item in &s.items {
                     if let Some(target) = &item.optional_vars {
-                        add(target, &item.context_expr, false);
+                        add(out, target, &item.context_expr, false);
                     }
                 }
                 bodies.push(&s.body);
@@ -459,7 +486,7 @@ fn assignments(stmts: &[Stmt], out: &mut Vec<(String, Expr, bool)>) {
             _ => {
                 if let Some((receiver, args)) = mutator(stmt) {
                     let receiver = Expr::Name(receiver.clone());
-                    args.iter().for_each(|arg| add(&receiver, arg, true));
+                    args.iter().for_each(|arg| add(out, &receiver, arg, true));
                 }
             }
         }
@@ -1982,12 +2009,17 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
                     !matches!(sub.slice.as_ref(), Expr::Slice(_)),
                     "item assignment with a slice key"
                 );
+                // `update_shared` needs exactly two operands, so the
+                // key and the value are one inner `call_pure`, as for
+                // a mutator with more than one argument: otherwise
+                // aliases of the container do not get the update.
                 let args = vec![
                     Value::Var {
                         name: container.id.to_string(),
                     },
-                    value(bindings, &sub.slice)?,
-                    value(bindings, &s.value)?,
+                    Value::CallPure {
+                        args: vec![value(bindings, &sub.slice)?, value(bindings, &s.value)?],
+                    },
                 ];
                 return Ok(Statement::Assign {
                     var: container.id.to_string(),
@@ -2033,12 +2065,16 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
                     !matches!(sub.slice.as_ref(), Expr::Slice(_)),
                     "item assignment with a slice key"
                 );
+                // As for a plain item assignment, the key and the
+                // right-hand side are one inner `call_pure`, so
+                // `update_shared` sees a two-operand update.
                 let args = vec![
                     Value::Var {
                         name: container.id.to_string(),
                     },
-                    value(bindings, &sub.slice)?,
-                    value(bindings, &s.value)?,
+                    Value::CallPure {
+                        args: vec![value(bindings, &sub.slice)?, value(bindings, &s.value)?],
+                    },
                 ];
                 return Ok(Statement::Assign {
                     var: container.id.to_string(),

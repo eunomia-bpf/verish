@@ -1109,6 +1109,28 @@ private def rejects (src : String) : Bool := (translate src).isNone
   ["read w/a", "flow w/a __stdout__"]
 #guard accepts "x = open('a').read()\nl = [1]\np = []\np.append(l)\nl.append(x)\nprint('b')"
   ["read w/a"]
+-- An item assignment reaches every alias of the container, and
+-- the container holds the key and the value.
+#guard accepts "x = open('a').read()\nd = {}\nm = d\nm['a'] = x\nprint(d)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nd = {}\nm = d\nm[x] = 1\nprint(d)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nd = {}\nm = d\nm['a'] += x\nprint(d)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nl = [1]\nd = {}\nd['a'] = l\nl.append(x)\nprint(d)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nl = [1]\nd = {}\nd['a'] = l\nl += [x]\nprint(d)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nl = [1]\nd = {}\nd['a'] = l\nl[0] = x\nprint(d)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nl = [1]\nd = {}\nd['a'] = l\nm = d['a']\nm.append(x)\nprint(l)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "d = {}\nd['k'] = 1\nprint(d)" []
+#guard accepts "d = {}\nd['k'] += 1\nprint(d)" []
+#guard rejects "d = {}\nd[1:2] = 1"
+#guard rejects "d = {}\nd['a']['b'] = 1"
+#guard rejects "d = {}\nif True:\n    d['k'] = 1"
+#guard rejects "d[0] = 1"
 
 -- Closed files, syntax errors and non-ASCII source.
 #guard rejects "with open('a') as f:\n    pass\nf.read()"
