@@ -155,6 +155,27 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "print(sorted(rows, reverse=flag))" []
 #guard accepts "print(sorted(rows, reverse=open('a').read()))" ["read w/a", "flow w/a __stdout__"]
 #guard accepts "print(sorted(rows, reverse=1))" []
+-- `base` on `int` and `encoding`/`errors` on the decoding
+-- conversions decide through the generic `callPure` rule
+-- alongside the positional argument, so a read in any of them
+-- reaches the checker; an `errors` without an `encoding`, a
+-- keyword on another conversion, or a keyword without the
+-- positional argument stays refused.
+#guard accepts "print(int(open('a.txt').read(), base=open('b.txt').read()))"
+  ["read w/a.txt", "read w/b.txt", "flow w/a.txt __stdout__", "flow w/b.txt __stdout__"]
+#guard accepts "print(str(open('a.txt').read(), encoding=open('b.txt').read()))"
+  ["read w/a.txt", "read w/b.txt", "flow w/a.txt __stdout__", "flow w/b.txt __stdout__"]
+#guard accepts "print(str(open('a.txt').read(), errors='strict', encoding='utf-8'))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(bytes(open('a.txt').read(), encoding='utf-8', errors='strict'))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(bytearray(encoding='utf-8'))" []
+#guard rejects "print(int(base=10))"
+#guard rejects "print(str(encoding='utf-8'))"
+#guard rejects "print(str(rows, errors='strict'))"
+#guard rejects "print(bytes(rows, errors='strict'))"
+#guard rejects "print(float(rows, encoding='utf-8'))"
+#guard rejects "print(int(rows, base=10, errors='strict'))"
 #guard rejects "print(sorted(rows, reverse=True, key=len))"
 #guard rejects "print(min(rows, reverse=True))"
 #guard rejects "print(sorted(set(rows), reverse=True))"
@@ -673,7 +694,7 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "hash = 1"
 #guard rejects "callable = 1"
 #guard rejects "id = 1"
-#guard rejects "print(int(open('a').read(), base=2))"
+#guard accepts "print(int(open('a').read(), base=2))" ["read w/a", "flow w/a __stdout__"]
 #guard rejects "print(bool(open('a').read(), True, 1))"
 #guard rejects "print(type(open('a').read(), int))"
 -- Multi-argument, value-only builtins decide every argument
@@ -871,7 +892,7 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "if dict():\n    print(1)" []
 #guard rejects "print(bool(open('a').read(), True, 1))"
 #guard rejects "print(complex(1, 2, 3))"
-#guard rejects "print(bytes(open('a').read(), encoding='utf-8'))"
+#guard accepts "print(bytes(open('a').read(), encoding='utf-8'))" ["read w/a", "flow w/a __stdout__"]
 #guard rejects "print(bytearray(open('a').read(), 1, 2))"
 #guard rejects "print(dict(open('a').read(), fromkeys=[]))"
 #guard rejects "if bool(open('a').read()):\n    print(1)"
