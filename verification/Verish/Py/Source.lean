@@ -929,6 +929,28 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
       -- name or a pure expression, as for `keys()` in the Rust
       -- frontend, and mutating methods (`setdefault`, `pop`,
       -- `update`, ...) never reach this arm.
+      -- Pure `os.path` value functions change only the value, as in
+      -- the Rust frontend: every argument decides through the one
+      -- generic `callPure` rule. The table records only each
+      -- function's arity, keyed on the `os.path` receiver as the
+      -- metadata gates above are, so a rebound `os` or a non-`os`
+      -- receiver stays refused. Metadata and filesystem functions
+      -- read the path they name and keep their own gates above.
+      | "basename", [a] | "dirname", [a] | "normpath", [a] | "splitext", [a] =>
+        match recv with
+        | .node .Attribute (.node .Name (.ident m :: _) _ :: .ident p :: _) _ =>
+          match Γ.lookup (text m), text p with
+          | some .osMod, "path" => (expr Γ n a).map fun v => .callPure [v]
+          | _, _ => none
+        | _ => none
+      | "relpath", a :: rest | "commonpath", a :: rest =>
+        match recv with
+        | .node .Attribute (.node .Name (.ident m :: _) _ :: .ident p :: _) _ =>
+          match Γ.lookup (text m), text p with
+          | some .osMod, "path" =>
+            ((a :: rest).mapM (expr Γ n)).map fun vs => .callPure vs
+          | _, _ => none
+        | _ => none
       | meth, args =>
         -- A value-only class constructor on a bare type name carries
         -- no effect of its own: every argument decides through the
@@ -1176,6 +1198,16 @@ def pureTest : Nat → Ast → Bool
     (["strip", "lower", "upper"].contains (text meth) ||
       (assemblySeq (text meth) args && !isAttribute recv) ||
       (stringValueAritySeq (text meth) args && !isAttribute recv) ||
+      -- A pure `os.path` value function in a guard stays decidable,
+      -- as in the Rust frontend: the receiver must be the `os.path`
+      -- attribute chain and the arity must match the `expr` arm.
+      ((["basename", "dirname", "normpath", "splitext"].contains (text meth) &&
+          assemblySeqLen args == 1 ||
+        (["relpath", "commonpath"].contains (text meth) && assemblySeqLen args ≠ 0)) &&
+        match recv with
+        | .node .Attribute (.node .Name (.ident m :: _) _ :: .ident p :: _) _ =>
+          text m == "os" && text p == "path"
+        | _ => false) ||
       (match recv with
        | .node .Name (.ident cls :: _) _ =>
          classValueAritySeq (text cls) (text meth) args

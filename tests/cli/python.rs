@@ -3249,6 +3249,86 @@ fn python_path_joins_emit_join_path_and_refuse_dynamic_parts() -> Result<()> {
 }
 
 #[test]
+fn python_os_path_pure_values_decide_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": "data"}});
+    let base = json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": "base"}});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    let lit = |v: &str| json!({"e": "lit_str", "v": v});
+    // Pure `os.path` value functions touch no file: every argument
+    // decides through the one generic `call_pure` rule, so a read in
+    // any of them reaches the checker.
+    for (source, args) in [
+        (
+            r#"import os; print(os.path.basename(open("data").read()))"#,
+            vec![file.clone()],
+        ),
+        (
+            r#"import os; print(os.path.dirname(open("data").read()))"#,
+            vec![file.clone()],
+        ),
+        (
+            r#"import os; print(os.path.normpath(open("data").read()))"#,
+            vec![file.clone()],
+        ),
+        (
+            r#"import os; print(os.path.splitext(open("data").read()))"#,
+            vec![file.clone()],
+        ),
+        (
+            r#"import os; print(os.path.relpath(open("data").read(), open("base").read()))"#,
+            vec![file.clone(), base.clone()],
+        ),
+        (
+            r#"import os; print(os.path.relpath(open("data").read()))"#,
+            vec![file.clone()],
+        ),
+        (
+            r#"import os; print(os.path.commonpath([open("data").read(), open("base").read()]))"#,
+            vec![pure(vec![file.clone(), base.clone()])],
+        ),
+        (
+            r#"import os; print(os.path.basename("a/b.txt"))"#,
+            vec![lit("a/b.txt")],
+        ),
+    ] {
+        let tree = f.ast("py", source)?;
+        assert_eq!(tree["stmts"][1]["expr"]["val"], pure(args), "{source}");
+        assert_eq!(
+            tree,
+            f.ast("sh", &format!("python3 -c '{source}'"))?["embedded_py"],
+            "{source}"
+        );
+    }
+    // A pure call in a guard stays decidable; a read through one in
+    // a guard, a wrong arity, a keyword, a non-`os` or non-`path`
+    // receiver, a rebound `os`, and the metadata and filesystem
+    // functions stay opaque.
+    let tree = f.ast("py", "import os\nif os.path.basename('a/b'):\n    print(1)")?;
+    assert_eq!(tree["stmts"][1]["op"], "if");
+    for code in [
+        "import os\nif os.path.basename(open('data').read()):\n    print(1)",
+        "import os; print(os.path.basename())",
+        "import os; print(os.path.basename('a', 'b'))",
+        "import os; print(os.path.basename(path='a'))",
+        "import os; print(os.path.dirname())",
+        "import os; print(os.path.normpath('a', 'b'))",
+        "import os; print(os.path.splitext())",
+        "import os; print(os.path.relpath())",
+        "import os; print(os.path.commonpath())",
+        "import os; print(os.path.commonpath(paths=[]))",
+        "import other; print(other.path.basename('a'))",
+        "import os; print(os.other.basename('a'))",
+        "os = 1\nimport os; print(os.path.basename('a'))",
+        "import os; print(os.path.split('a'))",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn python_f_strings_keep_each_parts_reads() -> Result<()> {
     let f = Fixture::new()?;
     let open = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
