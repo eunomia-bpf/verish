@@ -94,12 +94,27 @@ def stripGrepFilters : List String → List String
       stripGrepFilters (v :: rest)
     else a :: stripGrepFilters (v :: rest)
 
+/-- Whether a `-e`/`-f` option occurs in position, before `--`, with
+its value consumed.  Values of `-m`/`-A`/`-B`/`-C` are counts, so a
+`-e` inside them is not an option. -/
+def grepHasPattern : List String → Bool
+  | [] => false
+  | "--" :: _ => false
+  | "-e" :: _ :: _ => true
+  | "-f" :: _ :: _ => true
+  | "-m" :: _ :: rest => grepHasPattern rest
+  | "-A" :: _ :: rest => grepHasPattern rest
+  | "-B" :: _ :: rest => grepHasPattern rest
+  | "-C" :: _ :: rest => grepHasPattern rest
+  | _ :: rest => grepHasPattern rest
+
 /-- `grep`/`rg` file operands, scanning in position.  The value of `-e`
 is a pattern, never a file, even when it looks like a flag; the value
 of `-f` names a pattern file, which the gate refuses, and the values
 of `-m`/`-A`/`-B`/`-C` are counts.  After `--`, the first word is the
-pattern and the rest are files.  Without `-e` or `-f`, the first
-non-flag word is the pattern. -/
+pattern and the rest are files, unless `-e`/`-f` already supplied one,
+in which case every word is a file.  With no `-e`/`-f`, the first
+non-flag word is the pattern, wherever a later option may appear. -/
 def grepFilesAux (hasPattern : Bool) : List String → List String
   | [] => []
   | "--" :: rest => if hasPattern then rest else rest.drop 1
@@ -115,9 +130,12 @@ def grepFilesAux (hasPattern : Bool) : List String → List String
     else grepFilesAux true rest
 
 /-- `grep`/`rg` file operands.  `--include`/`--exclude` patterns name
-no file, so they are stripped first. -/
+no file, so they are stripped first.  Pattern presence is decided
+over the stripped list before the operand scan, so a file operand
+that precedes a later `-e` is still a file. -/
 def grepFiles (args : List String) : List String :=
-  grepFilesAux false (stripGrepFilters args)
+  let stripped := stripGrepFilters args
+  grepFilesAux (grepHasPattern stripped) stripped
 
 /-- The value of the `-t` option of `cp`/`mv`, if present. -/
 def targetDir (args : List String) : Option String :=
