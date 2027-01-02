@@ -450,7 +450,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend" | "umask" | "ulimit"
   | "dirs"
   | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" | "trap"
-  | "alias" | "unalias" | "history" => []
+  | "alias" | "unalias" | "history" | "times" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -982,6 +982,13 @@ def logoutOk : List String → Bool
   | [a] => isDigitsStr a
   | _ => false
 
+/-- A `times` report: no argument. It only prints the current
+shell's and its children's process times; any argument stays
+refused. -/
+def timesOk : List String → Bool
+  | [] => true
+  | _ => false
+
 /-- An `alias` report: no argument, `-p` (list every alias), or
 one name without `=` (print that one alias). A `name=value` word
 defines an alias, and any other flag-like word or extra operand
@@ -1152,6 +1159,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "fc" => fcOk args
   | "logout" => logoutOk args
   | "alias" => aliasOk args
+  | "times" => timesOk args
   | "unalias" => unaliasOk args
   | "history" => historyOk args
   | "shift" => shiftOk args
@@ -1275,7 +1283,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
   | "fg" | "bg" | "suspend" | "umask" | "ulimit" | "dirs"
   | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" | "trap"
-  | "alias" | "unalias" | "history" => true
+  | "alias" | "unalias" | "history" | "times" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -2149,6 +2157,18 @@ theorem cmdEvents_unalias_verbose :
 theorem cmdEvents_unalias_no_args :
     cmdEvents ["w"] "unalias" [] = none := by
   simp [cmdEvents, toolOptionsOk, unaliasOk]
+
+theorem cmdEvents_times_no_args :
+    cmdEvents ["w"] "times" [] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, timesOk]
+
+theorem cmdEvents_times_argument :
+    cmdEvents ["w"] "times" ["1"] = none := by
+  simp [cmdEvents, toolOptionsOk, timesOk]
+
+theorem cmdEvents_times_flag :
+    cmdEvents ["w"] "times" ["-p"] = none := by
+  simp [cmdEvents, toolOptionsOk, timesOk]
 
 theorem cmdEvents_alias_two_names :
     cmdEvents ["w"] "alias" ["ll", "la"] = none := by

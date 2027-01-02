@@ -48,7 +48,9 @@ with zero, one or two decimal line numbers), `logout` (no
 argument or one decimal status), `alias` (no argument, `-p` or
 one name without `=`) and `history` (no argument, one decimal
 count or `-p` with words) likewise only report shell state and
-open no file; the mutating forms stay opaque. `unalias` (`-a`
+open no file; the mutating forms stay opaque. `times` with no
+argument only prints the current shell's and its children's
+process times and opens no file either. `unalias` (`-a`
 alone, or one or more names without `=`) only drops alias
 entries, which the checker does not track, and reports no
 effects; `-v`, `--`, `name=value` and dynamic words stay
