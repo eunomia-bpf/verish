@@ -4292,6 +4292,33 @@ fn changes_of_special_variables_stay_opaque() -> Result<()> {
         "QT_PLUGIN_PATH=/x echo hi",
         "CARGO_TARGET_DIR=/x echo hi",
         "RUSTUP_TOOLCHAIN=x echo hi",
+        // These select the home, cache or config directory a
+        // later command of the tool searches first.
+        "POETRY_HOME=/x echo hi",
+        "export POETRY_HOME=/x; echo hi",
+        "COMPOSER_HOME=/x echo hi",
+        "HOMEBREW_CELLAR=/x echo hi",
+        "DENO_DIR=/x echo hi",
+        "LUA_PATH=/x echo hi",
+        "ASDF_DATA_DIR=/x echo hi",
+        "GRADLE_USER_HOME=/x echo hi",
+        "unset POETRY_HOME; echo hi",
+        "for POETRY_HOME in /x; do echo hi; done",
+        "read DENO_DIR; echo hi",
+        "((GRADLE_USER_HOME = 1)); echo hi",
+        "LUA_PATHS=/x echo hi",
+        "DENO_DIRX=/x echo hi",
+        // These select the Docker daemon a later command uses.
+        "DOCKER_HOST=tcp://x echo hi",
+        "export DOCKER_HOST=tcp://x; docker ps",
+        "DOCKER_TLS_VERIFY=1 echo hi",
+        // These name a credential file a client reads.
+        "GOOGLE_APPLICATION_CREDENTIALS=/x echo hi",
+        "WGETRC=/x echo hi",
+        "AWS_SHARED_CREDENTIALS_FILE=/x echo hi",
+        "AWS_CONFIG_FILE=/x echo hi",
+        "DOCKER_AUTH_CONFIG=/x echo hi",
+        "export GOOGLE_APPLICATION_CREDENTIALS=/x; echo hi",
         // These select the shell, interpreter or build-tool
         // environment a later command uses.
         "INPUTRC=/x echo hi",
@@ -4360,6 +4387,16 @@ fn changes_of_special_variables_stay_opaque() -> Result<()> {
         "PIP=1 cat data",
         "NPM=1 cat data",
         "GH=1 cat data",
+        // Plain names that only share a prefix head with a
+        // toolchain-home family stay ordinary variables.
+        "POETRY=1 cat data",
+        "COMPOSER=1 cat data",
+        "DENO=1 cat data",
+        "LUA=1 cat data",
+        "ASDF=1 cat data",
+        "GRADLE=1 cat data",
+        "DOCKER=1 cat data",
+        "POETRYX=1 cat data",
         "DISPLAYS=1 cat data",
         "CC1=1 cat data",
         "CFLAGSX=1 cat data",
