@@ -144,15 +144,37 @@ impl Word {
 /// these itself, so a loop over them does not see its items.
 fn special_variable(name: &str) -> bool {
     const PREFIXES: &[&str] = &[
-        "LD_", "GLIBC_", "MALLOC_", "GCONV_", "BASH", "COMP_", "PROMPT", "PYTHON", "GIT_", "CURL_",
-        "SSL", "OPENSSL_", "SSH_", "XDG_", "GREP_", "LESS", "RES_", "HIST", "EPOCH", "RIPGREP_",
+        "LD_",
+        "GLIBC_",
+        "MALLOC_",
+        "GCONV_",
+        "BASH",
+        "COMP_",
+        "PROMPT",
+        "PYTHON",
+        "GIT_",
+        "CURL_",
+        "SSL",
+        "OPENSSL_",
+        "SSH_",
+        "XDG_",
+        "GREP_",
+        "LESS",
+        "RES_",
+        "HIST",
+        "EPOCH",
+        "RIPGREP_",
         // Runtime and tool search-path and credential families:
         // their value names a directory a runtime searches for
         // modules or a file that holds credentials, so a change
         // selects other code or another identity, as with
         // `NODE_PATH`, `PERL5LIB`, `RUBYLIB`, `CLASSPATH`,
         // `GNUPGHOME`, `KUBECONFIG` or `AWS_PROFILE`.
-        "NODE_", "PERL5", "RUBY", "JAVA_", "AWS_",
+        "NODE_",
+        "PERL5",
+        "RUBY",
+        "JAVA_",
+        "AWS_",
         // Tool families whose names select the index, registry,
         // configuration directory or plugin search path a later
         // command reads, so a change selects other code or another
@@ -160,8 +182,19 @@ fn special_variable(name: &str) -> bool {
         // `UV_INDEX_URL`, `GH_CONFIG_DIR` or `QT_PLUGIN_PATH`.
         // The prefix stops at the underscore, so plain names such
         // as `PIP`, `NPM` or `GH` stay ordinary variables.
-        "PIP_", "NPM_", "UV_", "GH_", "PYENV_", "CONDA_", "AZURE_", "KRB5_", "SUDO_", "QT_",
-        "CARGO_", "RUSTUP_", "NVM_",
+        "PIP_",
+        "NPM_",
+        "UV_",
+        "GH_",
+        "PYENV_",
+        "CONDA_",
+        "AZURE_",
+        "KRB5_",
+        "SUDO_",
+        "QT_",
+        "CARGO_",
+        "RUSTUP_",
+        "NVM_",
         // The Go family: every `GO...` name selects the build
         // cache, module proxy, toolchain root or flags a later
         // `go` command uses, so a change selects other code or
@@ -169,6 +202,30 @@ fn special_variable(name: &str) -> bool {
         // `GOFLAGS`. The bare prefix matches the `PYTHON` and
         // `RUBY` families above.
         "GO",
+        // Toolchain-home families: every `POETRY_...`, `COMPOSER_...`,
+        // `HOMEBREW_...`, `DENO_...`, `LUA_...`, `ASDF_...` or
+        // `GRADLE_...` name selects the home, cache, config
+        // directory or binary a later command of that tool
+        // searches first, so a change selects other code or
+        // configuration the checker never sees, as with
+        // `POETRY_HOME`, `COMPOSER_HOME`, `HOMEBREW_CELLAR`,
+        // `DENO_DIR`, `LUA_PATH`, `ASDF_DATA_DIR` or
+        // `GRADLE_USER_HOME`. The prefixes stop at the underscore,
+        // so plain names such as `POETRY`, `DENO` or `LUA` stay
+        // ordinary variables.
+        "POETRY_",
+        "COMPOSER_",
+        "HOMEBREW_",
+        "DENO_",
+        "LUA_",
+        "ASDF_",
+        "GRADLE_",
+        // The Docker client family: every `DOCKER_...` name
+        // selects the daemon host or another setting a later
+        // `docker` command reads, so a change selects another
+        // daemon or identity. The bare `DOCKER_CONFIG` name
+        // already sits in `NAMES` below.
+        "DOCKER_",
     ];
     const NAMES: &[&str] = &[
         "_",
@@ -235,6 +292,16 @@ fn special_variable(name: &str) -> bool {
         "GNUPGHOME",
         "KUBECONFIG",
         "DOCKER_CONFIG",
+        // Credential files and auth selectors: their value names
+        // the file or selector a client reads for credentials, so
+        // a change selects another identity the checker never
+        // sees, as with `GOOGLE_APPLICATION_CREDENTIALS`,
+        // `WGETRC` or `AWS_SHARED_CREDENTIALS_FILE`.
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "WGETRC",
+        "AWS_SHARED_CREDENTIALS_FILE",
+        "AWS_CONFIG_FILE",
+        "DOCKER_AUTH_CONFIG",
         "XAUTHORITY",
         "PKG_CONFIG_PATH",
         "MANPATH",
