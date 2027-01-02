@@ -146,6 +146,14 @@ fn special_variable(name: &str) -> bool {
     const PREFIXES: &[&str] = &[
         "LD_", "GLIBC_", "MALLOC_", "GCONV_", "BASH", "COMP_", "PROMPT", "PYTHON", "GIT_", "CURL_",
         "SSL", "OPENSSL_", "SSH_", "XDG_", "GREP_", "LESS", "RES_", "HIST", "EPOCH", "RIPGREP_",
+        // The NSS family: `NSS_CONFIG_DIR`, `NSS_CERT_DB_DIR`,
+        // `NSS_CERT_DB_NAME` and `NSS_DB_CLASS` select the
+        // certificate database a TLS client trusts, so a change
+        // makes a later command verify against other roots, as
+        // with `SSL_CERT_FILE` or `CURL_CA_BUNDLE`. The prefix
+        // stops at the underscore, so a plain `NSS` stays an
+        // ordinary variable.
+        "NSS_",
         // Runtime and tool search-path and credential families:
         // their value names a directory a runtime searches for
         // modules or a file that holds credentials, so a change
@@ -197,6 +205,10 @@ fn special_variable(name: &str) -> bool {
         "LOCALDOMAIN",
         "NETRC",
         "MAGIC",
+        // The legacy spelling of the NSS certificate database
+        // directory; the `NSS_` prefix above covers its newer
+        // names.
+        "NSSDIR",
         "INPUTRC",
         "DISPLAY",
         "VIRTUAL_ENV",
