@@ -421,6 +421,28 @@ fn alias_ok(args: &[Word]) -> Result<()> {
     }
 }
 
+/// Literal `unalias` arguments, mirroring the checker's
+/// `unaliasOk`: `-a` alone clears the whole alias table, or one or
+/// more nonempty nonflag names with no `=`. `unalias` only drops
+/// entries from the shell's alias table, which the checker does
+/// not track, so it reports no effects. `-v` and `--` forms and
+/// dynamic words stay opaque, as do extra operands.
+fn unalias_ok(args: &[Word]) -> Result<()> {
+    match args {
+        [flag] if flag.literal()? == "-a" => Ok(()),
+        first @ [_, ..] => {
+            ensure!(
+                first.iter().all(|a| a
+                    .literal()
+                    .is_ok_and(|text| nonflag(text) && !text.contains('='))),
+                "unsupported unalias arguments"
+            );
+            Ok(())
+        }
+        _ => bail!("unsupported unalias arguments"),
+    }
+}
+
 /// Literal report-only `history` arguments, mirroring the checker's
 /// `historyOk`: no argument, one decimal count, or `-p` with one or
 /// more nonempty nonflag words. Clearing, deleting, appending to
@@ -594,6 +616,15 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         // and have no native lowering.
         "alias" => {
             alias_ok(args)?;
+            return Ok(None);
+        }
+        // `unalias` only drops entries from the alias table, which
+        // the checker does not track: no file effect. The gate
+        // mirrors the checker (`unaliasOk`): `-a` alone, or one or
+        // more literal alias names. It is analysis-only and has
+        // no native lowering.
+        "unalias" => {
+            unalias_ok(args)?;
             return Ok(None);
         }
         "history" => {
