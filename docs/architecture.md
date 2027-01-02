@@ -48,7 +48,11 @@ with zero, one or two decimal line numbers), `logout` (no
 argument or one decimal status), `alias` (no argument, `-p` or
 one name without `=`) and `history` (no argument, one decimal
 count or `-p` with words) likewise only report shell state and
-open no file; the mutating forms stay opaque.
+open no file; the mutating forms stay opaque. `unalias` (`-a`
+alone, or one or more names without `=`) only drops alias
+entries, which the checker does not track, and reports no
+effects; `-v`, `--`, `name=value` and dynamic words stay
+opaque.
 `dirs` with no argument lists the directory stack, and `-v`
 (numbered) and `-l` (long form), in any cluster such as `-vl`,
 only change how it is printed: it opens no file and changes
