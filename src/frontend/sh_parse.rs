@@ -146,6 +146,13 @@ fn special_variable(name: &str) -> bool {
     const PREFIXES: &[&str] = &[
         "LD_", "GLIBC_", "MALLOC_", "GCONV_", "BASH", "COMP_", "PROMPT", "PYTHON", "GIT_", "CURL_",
         "SSL", "OPENSSL_", "SSH_", "XDG_", "GREP_", "LESS", "RES_", "HIST", "EPOCH", "RIPGREP_",
+        // Runtime and tool search-path and credential families:
+        // their value names a directory a runtime searches for
+        // modules or a file that holds credentials, so a change
+        // selects other code or another identity, as with
+        // `NODE_PATH`, `PERL5LIB`, `RUBYLIB`, `CLASSPATH`,
+        // `GNUPGHOME`, `KUBECONFIG` or `AWS_PROFILE`.
+        "NODE_", "PERL5", "RUBY", "JAVA_", "AWS_",
     ];
     const NAMES: &[&str] = &[
         "_",
@@ -187,6 +194,29 @@ fn special_variable(name: &str) -> bool {
         "JAVA_OPTS",
         "MAVEN_OPTS",
         "GRADLE_OPTS",
+        // Search-path and credential-file variables: their value
+        // names a directory searched for modules or a file that
+        // holds keys or configuration, so a change selects other
+        // code or another identity.
+        "CLASSPATH",
+        "GNUPGHOME",
+        "KUBECONFIG",
+        "DOCKER_CONFIG",
+        "XAUTHORITY",
+        "PKG_CONFIG_PATH",
+        "MANPATH",
+        "INFOPATH",
+        "GOPATH",
+        "GOMODCACHE",
+        "CARGO_HOME",
+        "RUSTUP_HOME",
+        "RUSTFLAGS",
+        "GEM_HOME",
+        "GEM_PATH",
+        "BUNDLE_PATH",
+        "BUNDLE_GEMFILE",
+        "BROWSER",
+        "TERMINAL",
         "PAGER",
         "EDITOR",
         "VISUAL",
