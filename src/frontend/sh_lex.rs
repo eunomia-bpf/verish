@@ -1316,8 +1316,8 @@ fn word_inner(
     }
 }
 
-/// Read a descriptor-numbered redirection at the start of a token.
-/// The digits are a descriptor only when unquoted and touching the
+/// Read a descriptor redirection at the start of a token. The
+/// digits are a descriptor only when unquoted and touching the
 /// operator, so this is decided here: the parser no longer sees
 /// quotes or spaces. `1<`, `1>`, `1>>`, `1>&M` and `1<&M` keep the
 /// plain kinds of the unnumbered forms, since the shell treats the
@@ -1325,12 +1325,14 @@ fn word_inner(
 /// historical spelling, as do `2>>` and `2>&1`. Every other
 /// descriptor lowers to one generic `fd` operator carrying `N`, the
 /// operator and the dup target; the parser maps a file form to a
-/// `fd_in` / `fd_out` kind and a dup form to `fd_dup`. `&>FILE`
-/// and `&>>FILE` are the both-streams forms of `1>` and `1>>` and
-/// keep the plain output kinds. An empty dup target, a non-digit
-/// dup target, or a dup that does not end on a delimiter stays
-/// opaque. A bare `&` is the background separator, handled by
-/// the parser.
+/// `fd_in` / `fd_out` kind and a dup form to `fd_dup`. The
+/// unnumbered `>&M` and `<&M` forms name the same dups as `1>&M`
+/// and `0<&M`, so they lower to the same `fd` operators with the
+/// default descriptor filled in. `&>FILE` and `&>>FILE` are the
+/// both-streams forms of `1>` and `1>>` and keep the plain output
+/// kinds. An empty dup target, a non-digit dup target, or a dup
+/// that does not end on a delimiter stays opaque. A bare `&` is
+/// the background separator, handled by the parser.
 fn fd_operator(chars: &mut Peekable<Chars<'_>>) -> Result<Option<String>> {
     // Both-streams forms: `&>` / `&>>` are `1>` / `1>>` in one
     // operator, so they keep the plain output kinds.
@@ -1344,6 +1346,21 @@ fn fd_operator(chars: &mut Peekable<Chars<'_>>) -> Result<Option<String>> {
         }
         *chars = rest;
         return Ok(Some(">".to_owned()));
+    }
+    // Unnumbered dups: `>&M` and `<&M` are the default-descriptor
+    // spellings of `1>&M` and `0<&M`, so fill in the default and
+    // let the one dup rule decide them. A plain `<` or `>` with no
+    // `&` after it is left for the generic operators below.
+    if matches!(chars.peek(), Some('<' | '>')) && chars.clone().nth(1) == Some('&') {
+        let mut rest = chars.clone();
+        let Some(opener) = rest.next() else {
+            return Err(anyhow::anyhow!("descriptor redirection"));
+        };
+        ensure!(rest.next() == Some('&'), "descriptor redirection");
+        let target = dup_target(&mut rest)?;
+        let fd = if opener == '>' { "1" } else { "0" };
+        *chars = rest;
+        return Ok(Some(format!("fd:{fd}{opener}&{target}")));
     }
     let mut rest = chars.clone();
     let mut digits = String::new();
@@ -1382,30 +1399,9 @@ fn fd_operator(chars: &mut Peekable<Chars<'_>>) -> Result<Option<String>> {
     }
     if rest.peek() == Some(&'&') {
         rest.next();
-        match rest.next() {
-            Some('-') => {
-                ensure!(
-                    rest.peek().is_none_or(|c| " \t\n;|&".contains(*c)),
-                    "descriptor redirection"
-                );
-                tail.push('&');
-                tail.push('-');
-            }
-            Some(d) if d.is_ascii_digit() => {
-                let mut target = String::from(d);
-                while let Some(d) = rest.next_if(|c| c.is_ascii_digit()) {
-                    target.push(d);
-                }
-                ensure!(
-                    target.parse::<i32>().is_ok_and(|n| n <= 9)
-                        && rest.peek().is_none_or(|c| " \t\n;|&".contains(*c)),
-                    "descriptor redirection"
-                );
-                tail.push('&');
-                tail.push_str(&target);
-            }
-            _ => return Err(anyhow::anyhow!("descriptor redirection")),
-        }
+        let target = dup_target(&mut rest)?;
+        tail.push('&');
+        tail.push_str(&target);
     }
     *chars = rest;
     // The unnumbered-equivalent spellings stay byte-identical:
@@ -1423,6 +1419,28 @@ fn fd_operator(chars: &mut Peekable<Chars<'_>>) -> Result<Option<String>> {
         return Ok(Some(tail));
     }
     Ok(Some(format!("fd:{tail}")))
+}
+
+/// Read a dup target after the `&` of a `N>&M` or unnumbered
+/// `>&M` form: `-` closes the descriptor and a single digit names
+/// the descriptor to copy. Anything else, or a target glued to
+/// more text, stays opaque.
+fn dup_target(chars: &mut Peekable<Chars<'_>>) -> Result<String> {
+    let Some(first) = chars.next() else {
+        return Err(anyhow::anyhow!("descriptor redirection"));
+    };
+    let mut target = String::from(first);
+    if first.is_ascii_digit() {
+        while let Some(d) = chars.next_if(|c| c.is_ascii_digit()) {
+            target.push(d);
+        }
+    }
+    ensure!(
+        (first == '-' || (first.is_ascii_digit() && target.len() == 1))
+            && chars.peek().is_none_or(|c| " \t\n;|&".contains(*c)),
+        "descriptor redirection"
+    );
+    Ok(target)
 }
 
 pub fn lex(source: &str) -> Result<Vec<Token>> {
