@@ -511,6 +511,16 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "p = 'a'\ndel p\nprint(open(p).read())"
 #guard accepts "del p\np = open('a')\nprint(p.read())"
   ["read w/a", "read w/a", "flow w/a __stdout__"]
+-- `del name[key]` on a plain data container decides the key
+-- through the generic `callPure` rule and keeps the container
+-- binding; a file handle, a `Path`, a module, a nested receiver
+-- or a slice key stays refused.
+#guard accepts "d = {}\ndel d[open('a').read()]\nprint(d)" ["read w/a"]
+#guard rejects "f = open('a')\ndel f['k']"
+#guard rejects "from pathlib import Path\np = Path('d')\ndel p['k']"
+#guard rejects "import os\ndel os['k']"
+#guard rejects "d = {}\ndel d['a']['b']"
+#guard rejects "d = {}\ndel d[1:2]"
 #guard accepts "assert open('a').read()\nprint(open('b').read())"
   ["read w/a", "read w/b", "flow w/b __stdout__"]
 #guard accepts "assert True, open('a').read()" ["read w/a", "flow w/a __stdout__"]
