@@ -106,42 +106,56 @@ partial def parseWord : Json → Option Sh.Word
                   (J.bool? d "colon" false) repl
             | _, _ => none
           | none =>
-            match J.field? j "trim" with
-            | some t =>
-              match J.str? t "name", J.str? t "pattern" with
-              | some name, some pat => some (Sh.Word.trim name
-                  (J.bool? t "prefix" false) (J.bool? t "longest" false) pat)
+            match J.field? j "assign" with
+            | some a =>
+              match J.str? a "name", J.field? a "replacement" with
+              | some name, some r => (parseWord r).map fun repl =>
+                  Sh.Word.assign name (J.bool? a "colon" false) repl
               | _, _ => none
             | none =>
-              match J.field? j "subst" with
-              | some t =>
-                match J.str? t "name", J.str? t "pattern",
-                    J.field? t "replacement" with
-                | some name, some pat, some r => (parseWord r).map fun repl =>
-                    Sh.Word.subst name (J.bool? t "all" false) pat repl
-                | _, _, _ => none
+              match J.field? j "error" with
+              | some e =>
+                match J.str? e "name", J.field? e "message" with
+                | some name, some m => (parseWord m).map fun msg =>
+                    Sh.Word.error name (J.bool? e "colon" false) msg
+                | _, _ => none
               | none =>
-                match J.field? j "length" with
-                | some l => (J.str? l "name").map Sh.Word.length
+                match J.field? j "trim" with
+                | some t =>
+                  match J.str? t "name", J.str? t "pattern" with
+                  | some name, some pat => some (Sh.Word.trim name
+                      (J.bool? t "prefix" false) (J.bool? t "longest" false) pat)
+                  | _, _ => none
                 | none =>
-                  match J.field? j "sub" with
-                  | some s =>
-                    match J.str? s "name", J.int? s "offset", J.field? s "length" with
-                    | some name, some off, none => some (Sh.Word.sub name off none)
-                    | some name, some off, some len =>
-                      match J.intOf len with
-                      | some l => some (Sh.Word.sub name off (some l))
-                      | none => none
+                  match J.field? j "subst" with
+                  | some t =>
+                    match J.str? t "name", J.str? t "pattern",
+                        J.field? t "replacement" with
+                    | some name, some pat, some r => (parseWord r).map fun repl =>
+                        Sh.Word.subst name (J.bool? t "all" false) pat repl
                     | _, _, _ => none
                   | none =>
-                    match J.field? j "case" with
-                    | some c => match J.str? c "name" with
-                      | some name => some (Sh.Word.case name (J.bool? c "upper" false) (J.bool? c "all" false))
-                      | none => none
+                    match J.field? j "length" with
+                    | some l => (J.str? l "name").map Sh.Word.length
                     | none =>
-                      match J.field? j "indirect" with
-                      | some i => (J.str? i "name").map Sh.Word.indirect
-                      | none => ((J.field? j "split").bind parseWord).map Sh.Word.split
+                      match J.field? j "sub" with
+                      | some s =>
+                        match J.str? s "name", J.int? s "offset", J.field? s "length" with
+                        | some name, some off, none => some (Sh.Word.sub name off none)
+                        | some name, some off, some len =>
+                          match J.intOf len with
+                          | some l => some (Sh.Word.sub name off (some l))
+                          | none => none
+                        | _, _, _ => none
+                      | none =>
+                        match J.field? j "case" with
+                        | some c => match J.str? c "name" with
+                          | some name => some (Sh.Word.case name (J.bool? c "upper" false) (J.bool? c "all" false))
+                          | none => none
+                        | none =>
+                          match J.field? j "indirect" with
+                          | some i => (J.str? i "name").map Sh.Word.indirect
+                          | none => ((J.field? j "split").bind parseWord).map Sh.Word.split
 
 /-- Parse a redirection kind from the v1 contract. -/
 def parseRedirKind : String → Sh.RedirKind

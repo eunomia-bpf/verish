@@ -14,6 +14,17 @@ inductive Word : Type where
   `${name+word}`. `useDefault` is true for `-`, false for `+`;
   `colon` is the `:` form, which also treats an empty value as unset. -/
   | default : String → Bool → Bool → Word → Word
+  /-- `${name:=word}` or `${name=word}`. `colon` is true for the
+  `:` form, which also treats an empty value as unset. The
+  assignment itself is unmodeled, so only the expanded value is
+  decided: the bound value when usable, the replacement when
+  unset (or empty under `:`), and `none` when unset. -/
+  | assign : String → Bool → Word → Word
+  /-- `${name:?word}` or `${name?word}`. `colon` is true for the
+  `:` form, which also treats an empty value as unset. The
+  message word is never evaluated: a usable value expands to
+  itself and an unusable one is `none`. -/
+  | error : String → Bool → Word → Word
   /-- `${name#pat}`, `${name##pat}`, `${name%pat}` or
   `${name%%pat}` with a literal pattern. `prefix` is true for `#`,
   `longest` distinguishes the doubled form; a literal matches at

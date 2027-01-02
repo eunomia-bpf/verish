@@ -101,6 +101,16 @@ def evalWord (env : List (String × String)) : Word → Option String
         if useDefault then evalWord env repl else some ""
       else if useDefault then some kv.2 else evalWord env repl
     | none => none
+  | .assign name colon repl =>
+    match env.find? (fun kv => kv.1 == name) with
+    | some kv =>
+      if colon && kv.2 == "" then evalWord env repl else some kv.2
+    | none => none
+  | .error name colon _message =>
+    match env.find? (fun kv => kv.1 == name) with
+    | some kv =>
+      if colon && kv.2 == "" then none else some kv.2
+    | none => none
   | .trim name isPrefix _longest pat =>
     match env.find? (fun kv => kv.1 == name) with
     | some kv =>
@@ -151,6 +161,48 @@ theorem evalWord_default_empty (env : List (String × String)) (name : String)
     evalWord env (.default name false false (.lit "repl")) = some "repl" := by
   simp only [evalWord, hf]
   refine ⟨?_, ?_, ?_, ?_⟩ <;> simp
+theorem evalWord_assign_set (env : List (String × String)) (name val : String)
+    (hne : val ≠ "") (hf : env.find? (fun kv => kv.1 == name) = some (name, val)) :
+    evalWord env (.assign name true (.lit "repl")) = some val ∧
+    evalWord env (.assign name false (.lit "repl")) = some val := by
+  simp only [evalWord, hf]
+  exact ⟨by simp [hne], by simp⟩
+
+theorem evalWord_assign_empty (env : List (String × String)) (name : String)
+    (hf : env.find? (fun kv => kv.1 == name) = some (name, "")) :
+    evalWord env (.assign name true (.lit "repl")) = some "repl" ∧
+    evalWord env (.assign name false (.lit "repl")) = some "" := by
+  simp only [evalWord, hf]
+  exact ⟨by simp, by simp⟩
+
+theorem evalWord_assign_unset (env : List (String × String)) (name : String)
+    (hf : env.find? (fun kv => kv.1 == name) = none) :
+    evalWord env (.assign name true (.lit "repl")) = none ∧
+    evalWord env (.assign name false (.lit "repl")) = none := by
+  simp only [evalWord, hf]
+  exact ⟨trivial, trivial⟩
+
+theorem evalWord_error_set (env : List (String × String)) (name val : String)
+    (hne : val ≠ "") (hf : env.find? (fun kv => kv.1 == name) = some (name, val)) :
+    evalWord env (.error name true (.lit "msg")) = some val ∧
+    evalWord env (.error name false (.lit "msg")) = some val := by
+  simp only [evalWord, hf]
+  exact ⟨by simp [hne], by simp⟩
+
+theorem evalWord_error_empty (env : List (String × String)) (name : String)
+    (hf : env.find? (fun kv => kv.1 == name) = some (name, "")) :
+    evalWord env (.error name true (.lit "msg")) = none ∧
+    evalWord env (.error name false (.lit "msg")) = some "" := by
+  simp only [evalWord, hf]
+  exact ⟨by simp, by simp⟩
+
+theorem evalWord_error_unset (env : List (String × String)) (name : String)
+    (hf : env.find? (fun kv => kv.1 == name) = none) :
+    evalWord env (.error name true (.lit "msg")) = none ∧
+    evalWord env (.error name false (.lit "msg")) = none := by
+  simp only [evalWord, hf]
+  exact ⟨trivial, trivial⟩
+
 theorem evalWord_default_unset (env : List (String × String)) (name : String)
     (hf : env.find? (fun kv => kv.1 == name) = none) :
     evalWord env (.default name true true (.lit "repl")) = none ∧
@@ -222,6 +274,15 @@ def evalWordAbstract (env : Env) : Word → WordVal
     | some xs, some ys => some (if useDefault then xs ++ ys else ys ++ [""])
     | none, _ => none
     | _, none => none
+  | .assign name colon repl =>
+    match Env.get env name, evalWordAbstract env repl with
+    | some xs, some ys => some (if colon then xs ++ ys else ys ++ xs)
+    | none, _ => none
+    | _, none => none
+  | .error name colon _message =>
+    match Env.get env name with
+    | some xs => some (if colon then xs.filter (fun s => s != "") else xs)
+    | none => none
   | .trim name isPrefix _longest pat =>
     (Env.get env name).map fun xs =>
       xs.filterMap fun s =>
@@ -590,6 +651,75 @@ theorem evalWord_sound_aux (env : List (String × String)) (aenv : Env)
                 rw [← ha]
                 have hc' : evalWord env repl = some s := by simp_all
                 exact List.mem_append_left _ (ih repl hsize ys hrep s hc')
+    | assign name colon repl =>
+      intro xs ha s hc
+      have hsize : sizeOf repl < m := by
+        simp only [Word.assign.sizeOf_spec] at hw
+        omega
+      cases hf : env.find? (fun kv => kv.1 == name) with
+      | none => simp [evalWord, hf] at hc
+      | some kv =>
+        have hp : kv.1 = name := by
+          have := List.find?_some hf
+          simpa using this
+        have hkv : (name, kv.2) = kv := Prod.ext hp.symm rfl
+        have hsound := hs name kv.2 (by rw [hf]; rw [← hkv])
+        obtain ⟨xs', hxs', hmem⟩ := hsound
+        cases hga : Env.get aenv name with
+        | none => simp [evalWordAbstract, hga] at ha
+        | some _ =>
+          simp only [evalWord] at hc
+          rw [hf] at hc
+          cases hrep : evalWordAbstract aenv repl with
+          | none => simp [evalWordAbstract, hxs', hrep] at ha
+          | some ys =>
+            simp only [evalWordAbstract, hxs', hrep, Option.some.injEq] at ha
+            by_cases hcond : (colon && kv.2 == "") = true
+            · simp only [hcond] at hc
+              have hcol : colon = true := by
+                cases hcc : colon with
+                | false => simp [hcc] at hcond
+                | true => rfl
+              simp only [hcol] at ha
+              rw [← ha]
+              exact List.mem_append_right xs' (ih repl hsize ys hrep s hc)
+            · simp only [hcond] at hc
+              have hsk : kv.snd = s := by simp_all
+              by_cases hcol : colon = true
+              · simp only [hcol] at ha
+                rw [← ha]
+                rw [hsk] at hmem
+                exact List.mem_append_left ys hmem
+              · simp only [hcol] at ha
+                rw [← ha]
+                rw [hsk] at hmem
+                exact List.mem_append_right ys hmem
+    | error name colon _message =>
+      intro xs ha s hc
+      cases hf : env.find? (fun kv => kv.1 == name) with
+      | none => simp [evalWord, hf] at hc
+      | some kv =>
+        have hp : kv.1 = name := by
+          have := List.find?_some hf
+          simpa using this
+        have hkv : (name, kv.2) = kv := Prod.ext hp.symm rfl
+        have hsound := hs name kv.2 (by rw [hf]; rw [← hkv])
+        obtain ⟨xs', hxs', hmem⟩ := hsound
+        simp only [evalWord, hf] at hc
+        simp only [evalWordAbstract, hxs'] at ha
+        by_cases hcol : colon = true
+        · simp only [hcol, ite_true] at ha ⊢
+          have hxs : xs'.filter (fun s => s != "") = xs := Option.some.inj ha
+          by_cases hne : kv.2 = ""
+          · simp [hcol, hne] at hc
+          · simp [hcol, hne] at hc
+            rw [← hxs, List.mem_filter]
+            exact ⟨by rw [← hc]; exact hmem, by rw [← hc]; simp [hne]⟩
+        · simp only [hcol] at ha ⊢
+          have hxs : xs' = xs := Option.some.inj ha
+          simp [hcol] at hc
+          rw [← hxs, ← hc]
+          exact hmem
     | trim name isPrefix _longest pat =>
       intro xs ha s hc
       cases hf : env.find? (fun kv => kv.1 == name) with
