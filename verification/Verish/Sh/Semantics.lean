@@ -450,7 +450,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend" | "umask" | "ulimit"
   | "dirs"
   | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" | "trap"
-  | "alias" | "unalias" | "history" | "times" => []
+  | "alias" | "unalias" | "history" | "times" | "getopts" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -989,6 +989,25 @@ def timesOk : List String → Bool
   | [] => true
   | _ => false
 
+/-- A `getopts` shape: `getopts OPTSTRING NAME` or
+`getopts -n PROG OPTSTRING NAME`. The optstring is a nonempty
+string of option letters and digits with `:` and `?` markers
+and at least one option; the bound name is a plain identifier.
+`getopts` binds only `NAME`, `OPTARG` and `OPTIND`, consumes no
+stdin and opens no file, so it reports no events. A bad
+optstring, a flag-like or non-identifier name, a `-n` without a
+program name, or any other shape stays refused. -/
+def getoptsSpecOk (spec : String) : Bool :=
+  !spec.isEmpty &&
+    spec.toList.all (fun c => c.isAlphanum || c == ':' || c == '?') &&
+    spec.toList.any Char.isAlphanum
+
+def getoptsOk : List String → Bool
+  | [spec, name] => getoptsSpecOk spec && isName name
+  | ["-n", prog, spec, name] =>
+      !prog.isEmpty && !prog.startsWith "-" && getoptsSpecOk spec && isName name
+  | _ => false
+
 /-- An `alias` report: no argument, `-p` (list every alias), or
 one name without `=` (print that one alias). A `name=value` word
 defines an alias, and any other flag-like word or extra operand
@@ -1159,6 +1178,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "fc" => fcOk args
   | "logout" => logoutOk args
   | "alias" => aliasOk args
+  | "getopts" => getoptsOk args
   | "times" => timesOk args
   | "unalias" => unaliasOk args
   | "history" => historyOk args
@@ -1283,7 +1303,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
   | "fg" | "bg" | "suspend" | "umask" | "ulimit" | "dirs"
   | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" | "trap"
-  | "alias" | "unalias" | "history" | "times" => true
+  | "alias" | "unalias" | "history" | "times" | "getopts" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -2212,6 +2232,46 @@ theorem cmdEvents_unalias_verbose :
 theorem cmdEvents_unalias_no_args :
     cmdEvents ["w"] "unalias" [] = none := by
   simp [cmdEvents, toolOptionsOk, unaliasOk]
+
+theorem cmdEvents_getopts_basic :
+    cmdEvents ["w"] "getopts" ["ab:c", "opt"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, getoptsOk, getoptsSpecOk, isName]
+
+theorem cmdEvents_getopts_leading_colon :
+    cmdEvents ["w"] "getopts" [":ab:c", "opt"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, getoptsOk, getoptsSpecOk, isName]
+
+theorem cmdEvents_getopts_named_program :
+    cmdEvents ["w"] "getopts" ["-n", "prog", "ab:c", "opt"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, getoptsOk, getoptsSpecOk, isName]
+
+theorem cmdEvents_getopts_empty_optstring :
+    cmdEvents ["w"] "getopts" ["", "opt"] = none := by
+  simp [cmdEvents, toolOptionsOk, getoptsOk, getoptsSpecOk]
+
+theorem cmdEvents_getopts_marker_only :
+    cmdEvents ["w"] "getopts" ["::", "opt"] = none := by
+  simp [cmdEvents, toolOptionsOk, getoptsOk, getoptsSpecOk]
+
+theorem cmdEvents_getopts_bad_char :
+    cmdEvents ["w"] "getopts" ["a-b", "opt"] = none := by
+  simp [cmdEvents, toolOptionsOk, getoptsOk, getoptsSpecOk]
+
+theorem cmdEvents_getopts_bad_name :
+    cmdEvents ["w"] "getopts" ["ab:c", "1opt"] = none := by
+  simp [cmdEvents, toolOptionsOk, getoptsOk, isName]
+
+theorem cmdEvents_getopts_named_flag_program :
+    cmdEvents ["w"] "getopts" ["-n", "-x", "ab:c", "opt"] = none := by
+  simp [cmdEvents, toolOptionsOk, getoptsOk]
+
+theorem cmdEvents_getopts_missing_name :
+    cmdEvents ["w"] "getopts" ["ab:c"] = none := by
+  simp [cmdEvents, toolOptionsOk, getoptsOk]
+
+theorem cmdEvents_getopts_extra :
+    cmdEvents ["w"] "getopts" ["ab:c", "opt", "extra"] = none := by
+  simp [cmdEvents, toolOptionsOk, getoptsOk]
 
 theorem cmdEvents_times_no_args :
     cmdEvents ["w"] "times" [] = some [] := by
