@@ -845,6 +845,42 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "print(open('a').read().find('x', start=0))"
 #guard rejects "import os\nprint(os.path.find('x'))"
 
+-- Comprehensions decide every iterable, filter and body part through the
+-- generic `call_pure` rule; an attribute read decides its receiver.
+#guard accepts "print([x.upper() for x in open('a').read().split()])"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print([x for x in open('a').read().split() if x])"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print({k: v for k, v in open('a').read().split()})"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(list(x for x in open('a').read().split()))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print({x for x in open('a').read().split()})"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print([x for x in open('a').read().split() for y in open('b').read().split()])"
+  ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "print([x for x in xs])" []
+#guard accepts "print([json.loads(line) for line in open('data')])"
+  ["read w/data", "flow w/data __stdout__"]
+#guard accepts "print([json.loads(line) for line in open('data', 'w')])"
+  ["write w/data"]
+#guard accepts "print([n.name for n in ast.walk(t) if isinstance(n, ast.FunctionDef)])" []
+#guard accepts "print([n.name for n in ast.walk(open('a').read())])"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(n.name)" []
+#guard rejects "print([x async for x in xs])"
+#guard rejects "print([x for x, x in xs])"
+#guard rejects "print([x for len in xs])"
+#guard rejects "print([x for x in xs if (y := x)])"
+#guard rejects "print([n.name for n in other.walk(t)])"
+#guard rejects "print([n.name for n in ast.walk(t, extra)])"
+#guard rejects "print([n.name for n in ast.walk(t) if isinstance(n, ast.FunctionDef, x=arg)])"
+#guard rejects "print([json.loads(line, strict=False) for line in xs])"
+#guard rejects "print([parser.loads(line) for line in xs])"
+#guard rejects "print(ast.name)"
+#guard rejects "print(sys.argv)"
+#guard rejects "print(x.__class__)"
+
 -- Closed files, syntax errors and non-ASCII source.
 #guard rejects "with open('a') as f:\n    pass\nf.read()"
 #guard rejects "x = ("

@@ -1,4 +1,7 @@
-use super::{Value, csv, empty_bindings, name, read_open, value};
+use super::{
+    Bindings, Value, collect_loop_targets, csv, empty_bindings, has_walrus, identifier, name,
+    read_open, value,
+};
 use anyhow::{Result, bail, ensure};
 use rustpython_parser::ast::{self, Constant, Expr};
 
@@ -105,73 +108,61 @@ fn predicate(expr: &Expr, item: &str) -> bool {
     }
 }
 
-// The item is local to the comprehension. Only erase the body when it
-// depends exclusively on that item and introduces no further effects.
-pub(super) fn projection(list: &ast::ExprListComp) -> Result<Value> {
-    let [clause] = list.generators.as_slice() else {
-        bail!("expected one projection clause")
-    };
-    ensure!(!clause.is_async, "unsupported projection clause");
-    let item = name(&clause.target)?;
-    if !clause.ifs.is_empty() {
-        return function_names(item, &list.elt, clause);
-    }
-    let subject = match list.elt.as_ref() {
-        Expr::Call(call)
-            if let Expr::Attribute(attr) = call.func.as_ref()
-                && name(&attr.value)? == "json"
-                && attr.attr.as_str() == "loads"
-                && call.keywords.is_empty()
-                && let [line] = call.args.as_slice() =>
-        {
-            line
+// A comprehension builds a value from its sources only: every
+// iterable, filter and body part decides through the one generic
+// `call_pure` rule, in order. Each clause's targets shadow the outer
+// bindings for the parts that follow them, so a target never reads a
+// bound handle or path of the same name. A part that opens, writes,
+// deletes or prints is refused, since the result keeps only the
+// decided inputs, and a walrus or an async clause stays opaque.
+pub(super) fn comprehension(
+    parts: &[&Expr],
+    clauses: &[ast::Comprehension],
+    bindings: &Bindings,
+) -> Result<Value> {
+    let mut scope = bindings.clone();
+    let mut inputs = Vec::new();
+    for clause in clauses {
+        ensure!(!clause.is_async, "async comprehension");
+        inputs.push(pure_part(&scope, &clause.iter)?);
+        let mut targets = Vec::new();
+        collect_loop_targets(&clause.target, &mut targets)?;
+        ensure!(!targets.is_empty(), "empty comprehension target");
+        for target in &targets {
+            identifier(target, true)?;
         }
-        expr => string_field_owner(expr)?,
-    };
-    ensure!(name(subject)? == item, "expected the local projection item");
-    let input = value(&empty_bindings(), &clause.iter)?;
-    ensure!(
-        matches!(input, Value::Var { .. } | Value::CallPure { .. })
-            || matches!(&input, Value::Open { mode, .. } if matches!(mode.as_str(), "r" | "rb")),
-        "unsupported projection input"
-    );
-    Ok(Value::CallPure { args: vec![input] })
+        // A target may shadow an outer binding, but only as plain
+        // data: a bound handle or path of the same name must not be
+        // read as the iterated item, and a reserved name stays a
+        // builtin, not a local.
+        let mut sorted = targets.clone();
+        sorted.sort_unstable();
+        ensure!(
+            sorted.windows(2).all(|pair| pair[0] != pair[1]),
+            "repeated comprehension target"
+        );
+        scope.retain(|(name, _)| !targets.contains(&name.as_str()));
+        for cond in &clause.ifs {
+            inputs.push(pure_part(&scope, cond)?);
+        }
+    }
+    for part in parts {
+        inputs.push(pure_part(&scope, part)?);
+    }
+    Ok(Value::CallPure { args: inputs })
+}
+
+fn pure_part(bindings: &Bindings, expr: &Expr) -> Result<Value> {
+    ensure!(!has_walrus(expr), "assignment expression in comprehension");
+    // A part may carry an effect, but it stays in the `call_pure`
+    // argument list, so the checker decides it; only a walrus,
+    // whose rebinding the tree drops, stays opaque.
+    value(bindings, expr)
 }
 
 fn attribute(expr: &Expr, owner: &str, field: &str) -> bool {
     matches!(expr, Expr::Attribute(attr)
         if attr.attr.as_str() == field && name(&attr.value).ok() == Some(owner))
-}
-
-// Only this closed projection may discard its filter. Both uses of the
-// node must refer to the comprehension target, leaving one tree dependency.
-fn function_names(item: &str, body: &Expr, clause: &ast::Comprehension) -> Result<Value> {
-    let [Expr::Call(test)] = clause.ifs.as_slice() else {
-        bail!("unsupported projection clause")
-    };
-    ensure!(
-        attribute(body, item, "name")
-            && name(&test.func)? == "isinstance"
-            && test.keywords.is_empty()
-            && matches!(test.args.as_slice(), [node, class]
-                if name(node)? == item && attribute(class, "ast", "FunctionDef")),
-        "expected a local function name and type test"
-    );
-    let Expr::Call(walk) = &clause.iter else {
-        bail!("expected a syntax tree traversal")
-    };
-    let [tree] = walk.args.as_slice() else {
-        bail!("expected one syntax tree")
-    };
-    ensure!(
-        attribute(&walk.func, "ast", "walk") && walk.keywords.is_empty(),
-        "unsupported syntax tree traversal"
-    );
-    Ok(Value::CallPure {
-        args: vec![Value::Var {
-            name: name(tree)?.to_owned(),
-        }],
-    })
 }
 
 // A fixed prefix projection depends on the sequence alone. The separator

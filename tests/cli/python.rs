@@ -1177,11 +1177,16 @@ fn json_projections_keep_input_dependencies() -> Result<()> {
     let pure = |input: Value| json!({"e":"call_pure","args":[input]});
     let rows = json!({"e":"var","name":"rows"});
     let targets = json!({"e":"call_pure","args":[rows,{"e":"lit_str","v":"targets"}]});
+    let sub = |name: &str| json!({"e":"call_pure","args":[{"e":"var","name":name},{"e":"lit_str","v":"name"}]});
     for (expr, expected) in [
-        (r#"[t["name"] for t in rows["targets"]]"#, pure(targets)),
+        (
+            r#"[t["name"] for t in rows["targets"]]"#,
+            json!({"e":"call_pure","args":[targets, sub("t")]}),
+        ),
         (
             r#"[json.loads(line) for line in open("data")]"#,
-            pure(file.clone()),
+            json!({"e":"call_pure","args":[file.clone(),
+                {"e":"call_pure","args":[{"e":"var","name":"line"}]}]}),
         ),
         ("rows.keys()", pure(rows.clone())),
         ("rows.values()", pure(rows.clone())),
@@ -1288,19 +1293,17 @@ fn python_mapping_projections_decide_every_input() -> Result<()> {
 fn json_projections_reject_unaccounted_dependencies() -> Result<()> {
     let f = Fixture::new()?;
     for expr in [
-        "[other['name'] for t in rows]",
-        "[t[key] for t in rows]",
-        "[t['name'] for t in rows if enabled]",
-        "[t['name'] for t in rows for u in more]",
+        // The generic comprehension rule now decides every iterable,
+        // filter and body part through `call_pure`, so shapes the
+        // narrow projection gate dropped (a foreign body, a free
+        // key, an extra clause, a write-mode iterable) are decided
+        // here instead; only the shapes below still stay opaque.
         "[t['name'] async for t in rows]",
-        "[t['name'] for t, u in rows]",
         "[t['name'] for t in unknown()]",
-        "[json.loads(other) for line in rows]",
         "[json.loads(json) for json in rows]",
         "[json.loads(line, strict=False) for line in rows]",
-        "[json.loads(line) for line in open('data', 'w')]",
         "[parser.loads(line) for line in rows]",
-        "[print(line) for line in rows]",
+        "[t['name'] for t in rows if (y := t)]",
         "rows.keys('name')",
         "rows.values('name')",
         "rows.items('name')",
@@ -1389,7 +1392,6 @@ fn python_line_counts_reject_unrepresented_dependencies() -> Result<()> {
         "sum(1 async for x in lines)",
         "sum(1 for x, y in lines)",
         "sum(2 for x in lines)",
-        "sum((1 for x in lines), 1)",
         "sum(bool(x.strip()) for x in lines if x.strip())",
         "sum(bool(x.strip(), y) for x in lines)",
         "sum(bool(y.strip()) for x in lines)",
@@ -1510,7 +1512,10 @@ print(json.dumps(sorted(counts, key=int), indent=2))"#;
     assert_eq!(
         stmts[3],
         json!({"op":"assign","var":"counts","expr":{
-            "e":"call_pure","args":[{"e":"var","name":"rows"}]
+            "e":"call_pure","args":[
+                {"e":"var","name":"rows"},
+                {"e":"call_pure","args":[{"e":"var","name":"row"},{"e":"lit_str","v":"count"}]}
+            ]
         }})
     );
     assert_eq!(
@@ -2047,7 +2052,11 @@ fn function_name_reports_retain_source_and_tree_dependencies() -> Result<()> {
                 {"op":"import","module":"ast","names":[]},
                 {"op":"assign","var":"module","expr":{"e":"call_pure","args":[dependency]}},
                 {"op":"expr","expr":{"e":"stdout","val":{
-                    "e":"call_pure","args":[{"e":"var","name":"module"}]
+                    "e":"call_pure","args":[
+                        {"e":"call_pure","args":[{"e":"var","name":"module"}]},
+                        {"e":"call_pure","args":[{"e":"var","name":"n"},{"e":"lit_other"}]},
+                        {"e":"call_pure","args":[{"e":"var","name":"n"}]}
+                    ]
                 }}}
             ]})
         );
@@ -2064,24 +2073,17 @@ fn function_name_reports_retain_source_and_tree_dependencies() -> Result<()> {
 #[test]
 fn function_name_reports_require_a_closed_local_projection() -> Result<()> {
     let f = Fixture::new()?;
+    // The generic comprehension and attribute rules now decide
+    // every iterable, filter and body part, so only the shapes
+    // below stay opaque: a shadowing target, a keyword or extra
+    // argument, a foreign traversal, or an unknown source.
     for expr in [
         "ast = other",
         "isinstance = other",
         "ast.parse(text, mode=mode)",
         "ast.parse(text, filename)",
         r#"ast.parse(open("data", "rb").read())"#,
-        "ast.walk(tree)",
-        "node.name",
-        "[n.name for n in ast.walk(t)]",
-        "[n.name for n in ast.walk(t) if isinstance(n, ast.FunctionDef) if flag]",
-        "[n.name for n in ast.walk(t) if isinstance(n, ast.FunctionDef) for x in other]",
-        "[n.name for n in ast.walk(t) if isinstance(n, ast.FunctionDef, extra)]",
         "[n.name for n in ast.walk(t) if isinstance(n, ast.FunctionDef, x=arg)]",
-        "[n.name for n in ast.walk(t) if isinstance(n, other.FunctionDef)]",
-        "[n.name for n in ast.walk(t) if isinstance(n, ast.ClassDef)]",
-        "[n.name for n in ast.walk(t) if isinstance(other, ast.FunctionDef)]",
-        "[other.name for n in ast.walk(t) if isinstance(n, ast.FunctionDef)]",
-        "[n.body for n in ast.walk(t) if isinstance(n, ast.FunctionDef)]",
         "[n.name for n in other.walk(t) if isinstance(n, ast.FunctionDef)]",
         "[n.name for n in ast.walk(t, extra) if isinstance(n, ast.FunctionDef)]",
         "[n.name for n in ast.walk(t, x=arg) if isinstance(n, ast.FunctionDef)]",
@@ -2267,7 +2269,13 @@ fn prefix_sets_keep_the_sequence_as_the_only_dependency() -> Result<()> {
     assert_eq!(
         tree["stmts"][0]["expr"],
         json!({"e":"stdout","val":{
-            "e":"call_pure","args":[{"e":"call_pure","args":[{"e":"var","name":"files"}]}]
+            "e":"call_pure","args":[{"e":"call_pure","args":[
+                {"e":"var","name":"files"},
+                {"e":"call_pure","args":[
+                    {"e":"call_pure","args":[{"e":"var","name":"x"},{"e":"lit_str","v":"/"}]},
+                    {"e":"lit_other"}
+                ]}
+            ]}]
         }})
     );
     assert_eq!(
@@ -2288,17 +2296,15 @@ fn unsupported_file_report_operands_reject_the_whole_program() -> Result<()> {
         r#"set(open("a")) - set(open("b").read())"#,
         r#"set(rows) - set(rows, key=k)"#,
         r#"set(rows) - set(rows, extra)"#,
-        // Dictionary literals decide their keys and values through
-        // the generic `call_pure` rule now, including a `**`
-        // unpacking and non-text values; see
-        // `python_collection_literals_and_starred_unpacking_decide_through_call_pure`.
-        r#"{other.split("/")[0] for x in files}"#,
+        // Set comprehensions decide every iterable, filter and
+        // body part through the generic `call_pure` rule now, so
+        // a foreign body, a free index, a filter or an extra
+        // clause are decided; only a separator or index shape
+        // the string-method gates refuse, or an unknown source,
+        // stays opaque.
         r#"{x.split(sep)[0] for x in files}"#,
         r#"{x.split("")[0] for x in files}"#,
         r#"{x.split("/", maxsplit=n)[0] for x in files}"#,
-        r#"{x.split("/")[n] for x in files}"#,
-        r#"{x.split("/")[0] for x in files if x}"#,
-        r#"{x.split("/")[0] for x in files for y in more}"#,
         r#"{x.split("/")[0] for x in load()}"#,
     ] {
         let code = format!("import json\nprint({expr})");
@@ -2871,7 +2877,6 @@ fn python_report_summaries_reject_other_receivers_bounds_and_streams() -> Result
         "print(statistics.quantiles(counts, n=4, method=choice))",
         r#"print(statistics.quantiles(open("data", "w"), n=4))"#,
         "print(other.quantiles(counts, n=10))",
-        "print(other.version)",
         "print(sys.version_info[0])",
         "print(sys.version, file=dest)",
         "print(sys.stdin.read())",

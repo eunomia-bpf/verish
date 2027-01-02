@@ -2393,14 +2393,21 @@ pub(super) fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
                 name: id.to_owned(),
             })
         }
-        Expr::ListComp(list) => generators::projection(list),
+        Expr::ListComp(list) => {
+            generators::comprehension(&[&*list.elt], &list.generators, bindings)
+        }
         Expr::SetComp(set) => {
-            let source = generators::prefix_source(&set.elt, &set.generators)?;
-            Ok(Value::CallPure {
-                args: vec![Value::Var {
-                    name: name(source)?.to_owned(),
-                }],
-            })
+            generators::comprehension(&[&*set.elt], &set.generators, bindings)
+        }
+        Expr::DictComp(dict) => {
+            generators::comprehension(
+                &[&*dict.key, &*dict.value],
+                &dict.generators,
+                bindings,
+            )
+        }
+        Expr::GeneratorExp(gener) => {
+            generators::comprehension(&[&*gener.elt], &gener.generators, bindings)
         }
         // A dictionary literal is data: every key and value is decided
         // through the generic `call_pure` rule, exactly as a list,
@@ -2599,6 +2606,20 @@ pub(super) fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
             }
             Ok(Value::CallPure {
                 args: vec![value(bindings, &s.value)?, value(bindings, &s.slice)?],
+            })
+        }
+        // An attribute read only selects a value from its receiver:
+        // the receiver decides through the generic `call_pure`
+        // rule, as for a subscript, so a read in it reaches the
+        // checker. A dunder name or a module attribute stays
+        // opaque, as a module is not data.
+        Expr::Attribute(attr) => {
+            ensure!(
+                !attr.attr.starts_with("__") && !matches!(&*attr.value, Expr::Name(n) if MODULES.contains(&n.id.as_str())),
+                "unsupported Python attribute"
+            );
+            Ok(Value::CallPure {
+                args: vec![value(bindings, &attr.value)?],
             })
         }
         _ => bail!("unsupported Python expression"),
@@ -3343,6 +3364,13 @@ fn method(
         }),
         ("ast", "parse", [text]) | ("tomllib", "loads", [text]) => Ok(Value::CallPure {
             args: vec![report_text(bindings, text)?],
+        }),
+        // `ast.walk` only traverses a tree already decided by its
+        // argument: the argument decides through the generic
+        // `call_pure` rule, and a keyword or an extra argument
+        // stays opaque.
+        ("ast", "walk", [tree]) if keywords.is_empty() => Ok(Value::CallPure {
+            args: vec![value(bindings, tree)?],
         }),
         ("re", "findall", [pattern, text, flags @ ..]) => findall(bindings, pattern, text, flags),
         ("json", "loads", [v]) => Ok(Value::CallPure {

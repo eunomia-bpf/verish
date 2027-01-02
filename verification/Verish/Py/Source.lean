@@ -339,7 +339,7 @@ Calls and other expressions are rejected, so an annotation cannot
 carry an effect when it is evaluated. -/
 def pureType : Ast → Bool
   | .node .Name _ _ | .node .Constant _ _ => true
-  | .node .Attribute [v, _] _ => pureType v
+  | .node .Attribute [v, _, _] _ => pureType v
   | .node .Subscript [v, s, _] _ => pureType v && pureType s
   | .node .BinOp [l, .node .BitOr _ _, r] _ => pureType l && pureType r
   | .node .Tuple [.seq [], _] _ | .node .List [.seq [], _] _ => true
@@ -356,7 +356,7 @@ to a constant. A reserved name such as `str` is a type here, not a
 value load, so it does not go through `expr`'s reserved-name gate. -/
 def typeArg : Ast → Option PyExpr
   | .node .Name _ _ | .node .Constant _ _ => some .litOther
-  | .node .Attribute [v, _] _ => typeArg v
+  | .node .Attribute [v, _, _] _ => typeArg v
   | .node .Subscript [v, s, _] _ => (typeArg v).bind fun _ => typeArg s
   | .node .BinOp [l, .node .BitOr _ _, r] _ => (typeArg l).bind fun _ => typeArg r
   | .node .Tuple [.seq [], _] _ | .node .List [.seq [], _] _ => some .litOther
@@ -376,7 +376,26 @@ def fixedCallback : Ast → Bool
       text m == "json" && text a == "loads"
   | _ => false
 
-/-- Lower a value expression. -/
+/-- A comprehension target binds plain data only: a reserved or
+dunder name, a repeated name, or a starred target stays refused.
+The target names are the same plain names a `for` target unpacks
+into, so a bound handle or path of the same name is shadowed as
+data rather than read as the iterated item. -/
+def compTargetOk (t : Ast) : Option (List String) :=
+  match forTargetNames t with
+  | some names =>
+    if names.isEmpty || !names.all (fun x => !reserved x && !x.startsWith "__")
+      || names.length != names.eraseDups.length then none else some names
+  | none => none
+
+mutual
+/-- A comprehension builds a value from its sources only: every
+iterable, filter and body part decides through the one generic
+`callPure` rule, in order. Each clause's targets shadow the outer
+scope for the parts that follow them. A part carrying an effect
+stays in the `callPure` argument list, so the checker decides it;
+only a walrus, whose rebinding the tree drops, or an async
+clause stays refused. -/
 def expr (Γ : Scope) : Nat → Ast → Option PyExpr
   | 0, _ => none
   | n + 1, e =>
@@ -451,6 +470,34 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
     -- `pureTest` gate at the `if`/`while`/`for` sites still rejects
     -- a guard or iterable carrying a read through a starred value.
     | .node .Starred [v, _] _ => (expr Γ n v).map fun e => .callPure [e]
+    -- An attribute read only selects a value from its receiver:
+    -- the receiver decides through the generic `callPure` rule,
+    -- as for a subscript, so a read in it reaches the checker. A
+    -- dunder name stays refused, and a module receiver stays
+    -- refused as a module is not data, as in the Rust frontend.
+    | .node .Attribute [recv, .ident a, _ctx] _ =>
+      if (text a).startsWith "__" then none
+      else match recv with
+      | .node .Name (.ident m :: _) _ =>
+        if ["os", "sys", "pathlib", "csv", "json", "re", "statistics",
+            "tomllib", "ast"].contains (text m) then none
+        else (expr Γ n recv).map fun v => .callPure [v]
+      | _ => (expr Γ n recv).map fun v => .callPure [v]
+    -- A comprehension decides every iterable, filter and body
+    -- part through the one generic `callPure` rule, in order,
+    -- as a collection literal decides its elements; the
+    -- `pureTest` gate at the control-flow sites still rejects
+    -- a guard or iterable carrying a read through a part.
+    | .node .ListComp [elt, .seq gens] _ =>
+      comprehension Γ n [elt] gens
+    | .node .SetComp [elt, .seq gens] _ =>
+      comprehension Γ n [elt] gens
+    | .node .DictComp [key, value, .seq gens] _ =>
+      match value with
+      | .null => none
+      | _ => comprehension Γ n [key, value] gens
+    | .node .GeneratorExp [elt, .seq gens] _ =>
+      comprehension Γ n [elt] gens
     | .node .FormattedValue [v, _, .null] _ => expr Γ n v
     -- A format spec is an evaluated expression: a nested interpolation
     -- inside it can read, exactly like the value itself. Decide both
@@ -679,6 +726,23 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
           | some .osMod => (constStr Γ n key).map fun k => .envRead (.litStr k)
           | _ => none
         | _ => none
+      -- `ast.walk` only traverses a tree already decided by its
+      -- argument, as in the Rust frontend; a keyword or an extra
+      -- argument stays refused by the caller's empty keyword list
+      -- and the single-argument shape here.
+      | "walk", [tree] =>
+        match recv with
+        | .node .Name (.ident m :: _) _ =>
+          if text m == "ast" then (expr Γ n tree).map fun v => .callPure [v] else none
+        | _ => none
+      -- `json.loads` only parses text already decided by its
+      -- argument, as in the Rust frontend; a keyword stays refused
+      -- by the caller's empty keyword list.
+      | "loads", [v] =>
+        match recv with
+        | .node .Name (.ident m :: _) _ =>
+          if text m == "json" then (expr Γ n v).map fun e => .callPure [e] else none
+        | _ => none
       | "strip", [] | "split", [] | "splitlines", [] | "lower", [] | "upper", [] =>
         (expr Γ n recv).map fun v => .callPure [v]
       -- `sep.join(items)`, `tmpl.format(...)`, `tmpl.format_map(mapping)`
@@ -707,6 +771,30 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
           (expr Γ n recv).bind fun v => (args.mapM (expr Γ n)).map fun as => .callPure (v :: as)
         else none
     | _ => none
+termination_by f _ => (f, 0)
+decreasing_by
+  all_goals exact Prod.Lex.left (a₁ := n) (a₂ := n.succ) (b₁ := _) (b₂ := _) (Nat.lt_succ_self n)
+
+def comprehension (Γ : Scope) : Nat → List Ast → List Ast → Option PyExpr
+  | 0, _, _ => none
+  | n + 1, parts, [] => (parts.mapM (expr Γ n)).map .callPure
+  | n + 1, parts, .node .comprehension_ [target, iter, .seq ifs, .int 0] _ :: rest =>
+    if hasNamedExpr n iter || ifs.any (hasNamedExpr n) || parts.any (hasNamedExpr n) then none
+    else (expr Γ n iter).bind fun first =>
+    (compTargetOk target).bind fun names =>
+    let Γ' := names.foldl (fun s x => (x, .data) :: s.filter fun p => p.1 != x) Γ
+    (ifs.mapM (expr Γ' n)).bind fun conds =>
+    match comprehension Γ' n parts rest with
+    | some (.callPure restInputs) => some (.callPure (first :: conds ++ restInputs))
+    | _ => none
+  | _, _, _ => none
+termination_by f _ gens => (f, gens.length)
+decreasing_by
+  all_goals exact Prod.Lex.left (a₁ := n) (a₂ := n.succ) (b₁ := _) (b₂ := _) (Nat.lt_succ_self n)
+end
+
+
+
 
 /-- A literal string value, or `none` for any other shape. Only a
 literal decides here: a bound name or a concatenation is a value
