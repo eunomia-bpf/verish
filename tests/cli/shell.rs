@@ -4165,6 +4165,30 @@ fn changes_of_special_variables_stay_opaque() -> Result<()> {
         "export MAGIC=data; file data",
         "RIPGREP_CONFIG_PATH=data rg a data",
         "export RIPGREP_CONFIG_PATH=data; rg a data",
+        // These select the index, registry, server or credential
+        // file a later command fetches code from or trusts.
+        "GOPROXY=direct go build ./...",
+        "GOSUMDB=off go build ./...",
+        "GOFLAGS=-tags=x go build ./...",
+        "GONOSUMDB=x echo hi",
+        "GONOPROXY=x echo hi",
+        "GOPRIVATE=x echo hi",
+        "export GOSUMDB=off; go build ./...",
+        "unset GOPROXY; go build ./...",
+        "for GOPROXY in direct; do go build ./...; done",
+        "read GOSUMDB; go build ./...",
+        "((GOPROXY = 1)); go build ./...",
+        "PIP_INDEX_URL=http://x echo hi",
+        "export PIP_INDEX_URL=http://x; pip install x",
+        "PIP_EXTRA_INDEX_URL=http://x echo hi",
+        "PIP_CONFIG_FILE=/x echo hi",
+        "npm_config_registry=http://x echo hi",
+        "npm_config_cache=/x echo hi",
+        "VAULT_ADDR=http://x echo hi",
+        "export VAULT_TOKEN=x; vault read secret",
+        "VAULT_SKIP_VERIFY=true echo hi",
+        "KRB5_CONFIG=/x echo hi",
+        "KRB5CCNAME=/x echo hi",
         // These pass flags to a runtime, which can preload a file.
         "NODE_OPTIONS=--require=./x node -e '1'",
         "export NODE_OPTIONS=--require=./x; node -e '1'",
@@ -4212,6 +4236,15 @@ fn changes_of_special_variables_stay_opaque() -> Result<()> {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
     for code in [
+        // Plain names that only share a prefix head with a
+        // toolchain selector family stay ordinary variables.
+        "GO=1 cat data",
+        "GO1=1 cat data",
+        "PIPELINE=1 cat data",
+        "NPM=1 cat data",
+        "VAULT=1 cat data",
+        "KRB=1 cat data",
+        "npm_config=1 cat data",
         "LC_ALL=C FOO=bar cat data",
         "NODE=1 cat data",
         "x=5; ((x++))",

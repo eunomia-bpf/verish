@@ -152,8 +152,15 @@ fn special_variable(name: &str) -> bool {
         // selects other code or another identity, as with
         // `NODE_PATH`, `PERL5LIB`, `RUBYLIB`, `CLASSPATH`,
         // `GNUPGHOME`, `KUBECONFIG` or `AWS_PROFILE`.
-        "NODE_", "PERL5", "RUBY", "JAVA_", "AWS_",
+        "NODE_", "PERL5", "RUBY", "JAVA_", "AWS_", "PIP_",
     ];
+    // Toolchain trust and resolution families: their value
+    // names the index, registry, server or credential file a
+    // later command fetches code from or trusts, so a change
+    // selects other code or another host, as with
+    // `npm_config_registry`, `VAULT_ADDR` or `KRB5_CONFIG`.
+    // The `KRB5` prefix covers `KRB5CCNAME` as well.
+    const TOOLCHAIN_PREFIXES: &[&str] = &["npm_config_", "VAULT_", "KRB5"];
     const NAMES: &[&str] = &[
         "_",
         "PATH",
@@ -250,6 +257,16 @@ fn special_variable(name: &str) -> bool {
     ];
     NAMES.contains(&name)
         || PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+        || TOOLCHAIN_PREFIXES
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+        // Go toolchain settings: `GO` followed by an uppercase
+        // letter names the module proxy, checksum database or
+        // build flags a later `go` command uses, as with
+        // `GOPROXY`, `GOSUMDB`, `GONOSUMDB` or `GOFLAGS`. The
+        // bare `GO` and digit-led names such as `GO1` stay
+        // ordinary variables.
+        || (name.len() > 2 && name.starts_with("GO") && name.as_bytes()[2].is_ascii_uppercase())
         || name.to_ascii_lowercase().ends_with("_proxy")
 }
 
