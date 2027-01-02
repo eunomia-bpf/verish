@@ -145,7 +145,7 @@ impl Word {
 fn special_variable(name: &str) -> bool {
     const PREFIXES: &[&str] = &[
         "LD_", "GLIBC_", "MALLOC_", "GCONV_", "BASH", "COMP_", "PROMPT", "PYTHON", "GIT_", "CURL_",
-        "SSL", "OPENSSL_", "SSH_", "XDG_", "GREP_", "LESS", "RES_", "HIST", "EPOCH",
+        "SSL", "OPENSSL_", "SSH_", "XDG_", "GREP_", "LESS", "RES_", "HIST", "EPOCH", "RIPGREP_",
     ];
     const NAMES: &[&str] = &[
         "_",
@@ -173,6 +173,7 @@ fn special_variable(name: &str) -> bool {
         "HOSTALIASES",
         "LOCALDOMAIN",
         "NETRC",
+        "MAGIC",
         "PAGER",
         "EDITOR",
         "VISUAL",
