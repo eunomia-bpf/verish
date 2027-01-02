@@ -1964,6 +1964,36 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
             let [target] = s.targets.as_slice() else {
                 bail!("multiple targets")
             };
+            // An item assignment on a plain data container only
+            // changes that container, so it decides through the one
+            // generic `call_pure` rule over the container, the key
+            // and the value, exactly as `del name[key]` and
+            // `rows.append(v)` do; a read in any of the three
+            // reaches the checker. The container binding is kept,
+            // so a later use still resolves to it.
+            if let Expr::Subscript(sub) = target
+                && let Expr::Name(container) = sub.value.as_ref()
+            {
+                ensure!(
+                    holds_data(bindings, container.id.as_str()),
+                    "item assignment through a non-data container"
+                );
+                ensure!(
+                    !matches!(sub.slice.as_ref(), Expr::Slice(_)),
+                    "item assignment with a slice key"
+                );
+                let args = vec![
+                    Value::Var {
+                        name: container.id.to_string(),
+                    },
+                    value(bindings, &sub.slice)?,
+                    value(bindings, &s.value)?,
+                ];
+                return Ok(Statement::Assign {
+                    var: container.id.to_string(),
+                    expr: Value::CallPure { args },
+                });
+            }
             let var = name(target)?.to_owned();
             let expr = value(bindings, &s.value)?;
             record(bindings, &var, &s.value, &expr);
@@ -1988,7 +2018,33 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
         // right-hand side, so the checker decides both sides' effects
         // and no per-operator semantics is written. The name's binding
         // is invalidated afterwards: the new value is not the old one.
+        // An item assignment `name[key] op= value` decides the
+        // container, the key and the right-hand side through the
+        // same rule, and keeps the container binding.
         Stmt::AugAssign(s) => {
+            if let Expr::Subscript(sub) = s.target.as_ref()
+                && let Expr::Name(container) = sub.value.as_ref()
+            {
+                ensure!(
+                    holds_data(bindings, container.id.as_str()),
+                    "item assignment through a non-data container"
+                );
+                ensure!(
+                    !matches!(sub.slice.as_ref(), Expr::Slice(_)),
+                    "item assignment with a slice key"
+                );
+                let args = vec![
+                    Value::Var {
+                        name: container.id.to_string(),
+                    },
+                    value(bindings, &sub.slice)?,
+                    value(bindings, &s.value)?,
+                ];
+                return Ok(Statement::Assign {
+                    var: container.id.to_string(),
+                    expr: Value::CallPure { args },
+                });
+            }
             let var = name(&s.target)?.to_owned();
             let expr = Value::CallPure {
                 args: vec![Value::Var { name: var.clone() }, value(bindings, &s.value)?],
