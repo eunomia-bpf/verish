@@ -160,6 +160,39 @@ theorem evalWord_default_unset (env : List (String × String)) (name : String)
   simp only [evalWord, hf]
   exact ⟨trivial, trivial, trivial, trivial⟩
 
+/-- Generic parameter-default decisions: for any replacement word,
+a set, empty, or unset binding selects between the binding and the
+replacement exactly as `evalWord`'s `default` case prescribes.
+The `:-` and `:+` forms use the replacement when the binding is
+unset or empty, and the `-` and `+` forms only when it is unset.
+An unset binding has no value at all, so every form is `none`
+(the caller's environment may set it). -/
+theorem evalWord_default_set_word (env : List (String × String)) (name val repl : String)
+    (hval : val ≠ "")
+    (hf : env.find? (fun kv => kv.1 == name) = some (name, val)) :
+    evalWord env (.default name true false (.lit repl)) = some val ∧
+    evalWord env (.default name false false (.lit repl)) = some repl ∧
+    evalWord env (.default name true true (.lit repl)) = some val ∧
+    evalWord env (.default name false true (.lit repl)) = some repl := by
+  simp only [evalWord, hf]
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> simp [hval]
+theorem evalWord_default_empty_word (env : List (String × String)) (name repl : String)
+    (hf : env.find? (fun kv => kv.1 == name) = some (name, "")) :
+    evalWord env (.default name true true (.lit repl)) = some repl ∧
+    evalWord env (.default name false true (.lit repl)) = some "" ∧
+    evalWord env (.default name true false (.lit repl)) = some "" ∧
+    evalWord env (.default name false false (.lit repl)) = some repl := by
+  simp only [evalWord, hf]
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> simp
+theorem evalWord_default_unset_word (env : List (String × String)) (name repl : String)
+    (hf : env.find? (fun kv => kv.1 == name) = none) :
+    evalWord env (.default name true true (.lit repl)) = none ∧
+    evalWord env (.default name false true (.lit repl)) = none ∧
+    evalWord env (.default name true false (.lit repl)) = none ∧
+    evalWord env (.default name false false (.lit repl)) = none := by
+  simp only [evalWord, hf]
+  exact ⟨trivial, trivial, trivial, trivial⟩
+
 /-- Variables in scope: variable name -> word value. -/
 abbrev Env := List (String × WordVal)
 

@@ -7,7 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from controls import CASES, POLICIES, Control
+from controls import CASES, PARAM_DEFAULTS, POLICIES, Control
 from report import control_table
 from run_benchmark import ENV, checker_controls, refusals, replay_batch
 
@@ -71,7 +71,7 @@ FILE_REPORTS = {
 
 
 def check_reports(cli, checker, evidence):
-    cases = {**CASES, **FILE_REPORTS}
+    cases = {**CASES, **PARAM_DEFAULTS, **FILE_REPORTS}
     queries = {
         "csv": (QUERY, ("data",)),
         "columns": (COLUMNS, ("data",)),

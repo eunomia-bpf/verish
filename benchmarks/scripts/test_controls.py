@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from check_reports import EQUALITY, QUERY, FILE_REPORTS, check_reports, run_example
-from controls import CASES, POLICIES, Control
+from controls import CASES, PARAM_DEFAULTS, POLICIES, Control
 from report import control_table
 from run_benchmark import ROOT, checker_controls
 
@@ -99,6 +99,32 @@ class Controls(unittest.TestCase):
         case.validate(report("PROVED", reads=[str(ROOT / "reference"), "data"]), "PROVED", ROOT)
         case.validate(report("OPAQUE"), "VIOLATION", ROOT)
 
+    def test_parameter_default_controls(self):
+        # The checker decides `:-`/`-`/`+` from the loop binding it
+        # creates: an empty item takes a colon replacement, a set
+        # item keeps its own path, and a `+` form takes the
+        # replacement only when the item is set.
+        _, expected = POLICIES["param-defaults"]
+        self.assertEqual(set(expected), set(PARAM_DEFAULTS))
+        for key, verdict in expected.items():
+            case = PARAM_DEFAULTS[key]
+            with self.subTest(key=key):
+                # A proof must name the read that stayed inside `sub`.
+                if verdict == "PROVED":
+                    case.validate(report("PROVED", reads=["sub", "sub/data"]), verdict, ROOT)
+                else:
+                    # A refusal is a refusal regardless of the operand.
+                    case.validate(report("VIOLATION", reads=["secret"]), verdict, ROOT)
+                # A proof for a refusal, or a refusal for a proof, is wrong.
+                with self.assertRaises(ValueError):
+                    case.validate(
+                        report("VIOLATION" if verdict == "PROVED" else "PROVED"), verdict, ROOT)
+        # The `+` controls decide on the binding, not on the source text.
+        self.assertEqual(PARAM_DEFAULTS["empty-plus-nocolon"].source,
+                         'for f in ""; do cat sub/${f+../secret}; done')
+        self.assertEqual(PARAM_DEFAULTS["set-plus-colon"].source,
+                         'for f in data; do cat sub/${f:+../secret}; done')
+
     def test_strict_batches_and_evidence(self):
         def replay(args, **kwargs):
             self.assertIn("--strict", args)
@@ -116,6 +142,14 @@ class Controls(unittest.TestCase):
                 elif source == "echo ready > out/report":
                     allowed = "write_allow" in policy
                     rows.append(report("PROVED" if allowed else "VIOLATION", writes=["out/report"]))
+                elif source in {case.source for case in PARAM_DEFAULTS.values()}:
+                    # The policy allows only `sub`, so a default that
+                    # reaches `../secret` is refused and one that
+                    # stays inside `sub` is proved.
+                    key = next(k for k, case in PARAM_DEFAULTS.items()
+                               if case.source == source)
+                    rows.append(report(POLICIES["param-defaults"][1][key],
+                                       reads=PARAM_DEFAULTS[key].reads))
                 else:
                     rows.append(report("OPAQUE"))
             status = 0 if all(r["verdict"] == "PROVED" for r in rows) else 2
@@ -124,7 +158,10 @@ class Controls(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, patch("subprocess.run", replay):
             results = checker_controls("proofbox", "checker", Path(tmp))
-            self.assertEqual(sum(map(len, results.values())), 9)
+            self.assertEqual(sum(map(len, results.values())),
+                             9 + len(PARAM_DEFAULTS))
+            self.assertEqual(results["param-defaults"]["empty-colon"], "VIOLATION")
+            self.assertEqual(results["param-defaults"]["set-plus-colon"], "VIOLATION")
             self.assertEqual(results["no-access"]["read"], "VIOLATION")
             self.assertEqual(results["readable"]["redirect"], "VIOLATION")
             self.assertIn("| classified | embedded | OPAQUE |", control_table(results))
@@ -145,6 +182,12 @@ class Controls(unittest.TestCase):
             else:
                 rules, expected = POLICIES[policy.stem]
             self.assertEqual(policy.read_text(), rules)
+            if policy.stem == "param-defaults":
+                # Each default case decides on its loop binding.
+                rows = [report(verdict, reads=PARAM_DEFAULTS[key].reads)
+                        for key, verdict in expected.items()]
+                self.assertEqual(len(rows), size)
+                return rows, {}, {}, 0
             rows = [report(verdict, reads=["data"], writes=["out/report"])
                     for verdict in expected.values()]
             if policy.stem in ("readable", "classified"):
@@ -202,7 +245,8 @@ class Controls(unittest.TestCase):
                 self.assertEqual(results["readable"][name], "VIOLATION")
                 self.assertEqual(results["writable"][name], "PROVED")
                 self.assertEqual(results["write-only"][name], "VIOLATION")
-        self.assertEqual(sum(len(cases) for _, cases in POLICIES.values()), 9)
+        self.assertEqual(sum(len(cases) for _, cases in POLICIES.values()),
+                         9 + len(PARAM_DEFAULTS))
         self.assertNotIn("csv", CASES)
         for key in ("equal", "equal-reversed", "same-file", "same-file-reversed"):
             for name in (key, f"embedded-{key}"):
