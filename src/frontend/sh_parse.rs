@@ -144,15 +144,37 @@ impl Word {
 /// these itself, so a loop over them does not see its items.
 fn special_variable(name: &str) -> bool {
     const PREFIXES: &[&str] = &[
-        "LD_", "GLIBC_", "MALLOC_", "GCONV_", "BASH", "COMP_", "PROMPT", "PYTHON", "GIT_", "CURL_",
-        "SSL", "OPENSSL_", "SSH_", "XDG_", "GREP_", "LESS", "RES_", "HIST", "EPOCH", "RIPGREP_",
+        "LD_",
+        "GLIBC_",
+        "MALLOC_",
+        "GCONV_",
+        "BASH",
+        "COMP_",
+        "PROMPT",
+        "PYTHON",
+        "GIT_",
+        "CURL_",
+        "SSL",
+        "OPENSSL_",
+        "SSH_",
+        "XDG_",
+        "GREP_",
+        "LESS",
+        "RES_",
+        "HIST",
+        "EPOCH",
+        "RIPGREP_",
         // Runtime and tool search-path and credential families:
         // their value names a directory a runtime searches for
         // modules or a file that holds credentials, so a change
         // selects other code or another identity, as with
         // `NODE_PATH`, `PERL5LIB`, `RUBYLIB`, `CLASSPATH`,
         // `GNUPGHOME`, `KUBECONFIG` or `AWS_PROFILE`.
-        "NODE_", "PERL5", "RUBY", "JAVA_", "AWS_",
+        "NODE_",
+        "PERL5",
+        "RUBY",
+        "JAVA_",
+        "AWS_",
         // Tool families whose names select the index, registry,
         // configuration directory or plugin search path a later
         // command reads, so a change selects other code or another
@@ -160,8 +182,29 @@ fn special_variable(name: &str) -> bool {
         // `UV_INDEX_URL`, `GH_CONFIG_DIR` or `QT_PLUGIN_PATH`.
         // The prefix stops at the underscore, so plain names such
         // as `PIP`, `NPM` or `GH` stay ordinary variables.
-        "PIP_", "NPM_", "UV_", "GH_", "PYENV_", "CONDA_", "AZURE_", "KRB5_", "SUDO_", "QT_",
-        "CARGO_", "RUSTUP_", "NVM_",
+        "PIP_",
+        "NPM_",
+        "UV_",
+        "GH_",
+        "PYENV_",
+        "CONDA_",
+        "AZURE_",
+        "KRB5_",
+        "SUDO_",
+        "QT_",
+        "CARGO_",
+        "RUSTUP_",
+        "NVM_",
+        // Runtime and package-tool families whose names select the
+        // runtime home, package cache, registry host or configuration
+        // file a later command reads, so a change selects other code
+        // or another host, as with `DOTNET_ROOT`, `PUB_HOSTED_URL`,
+        // `MIX_HOME` or `COMPOSER_AUTH`. The prefixes stop at the
+        // underscore, so plain names such as `DOTNET`, `MIX` or
+        // `COMPOSER` stay ordinary variables.
+        "DOTNET_",
+        "MIX_",
+        "COMPOSER_",
         // The Go family: every `GO...` name selects the build
         // cache, module proxy, toolchain root or flags a later
         // `go` command uses, so a change selects other code or
@@ -232,6 +275,17 @@ fn special_variable(name: &str) -> bool {
         // holds keys or configuration, so a change selects other
         // code or another identity.
         "CLASSPATH",
+        // Package caches and build roots: their value names a
+        // directory a tool installs packages into or reads its
+        // configuration from, so a change selects other code, as
+        // with `NUGET_PACKAGES`, `ZIG_GLOBAL_CACHE_DIR` or
+        // `PUB_CACHE`.
+        "NUGET_PACKAGES",
+        "ZIG_GLOBAL_CACHE_DIR",
+        "ZIG_LOCAL_CACHE_DIR",
+        "PUB_CACHE",
+        "PUB_HOSTED_URL",
+        "DART_HOSTED_URL",
         "GNUPGHOME",
         "KUBECONFIG",
         "DOCKER_CONFIG",
