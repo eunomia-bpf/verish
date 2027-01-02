@@ -4292,6 +4292,25 @@ fn changes_of_special_variables_stay_opaque() -> Result<()> {
         "QT_PLUGIN_PATH=/x echo hi",
         "CARGO_TARGET_DIR=/x echo hi",
         "RUSTUP_TOOLCHAIN=x echo hi",
+        // These select the host or credential of a
+        // source-control client a later command uses.
+        "GITHUB_TOKEN=x gh api user",
+        "export GITHUB_TOKEN=x; gh api user",
+        "GITHUB_API_URL=http://x gh api user",
+        "GITLAB_TOKEN=x glab ci status",
+        "export GITLAB_API_URL=http://x; glab ci status",
+        "unset GITHUB_TOKEN; gh api user",
+        "for GITHUB_TOKEN in x; do gh api user; done",
+        "read GITLAB_TOKEN; glab ci status",
+        "((GITHUB_TOKEN = 1)); gh api user",
+        // These name a configuration file that a downloader
+        // or a version control tool reads.
+        "WGETRC=/x wget http://x",
+        "export WGETRC=/x; wget http://x",
+        "unset WGETRC; wget http://x",
+        "HGRCPATH=/x hg log",
+        "export HGRCPATH=/x; hg log",
+        "for HGRCPATH in /x; do hg log; done",
         // These select the shell, interpreter or build-tool
         // environment a later command uses.
         "INPUTRC=/x echo hi",
@@ -4359,6 +4378,14 @@ fn changes_of_special_variables_stay_opaque() -> Result<()> {
         "PS=1 cat data",
         "PIP=1 cat data",
         "NPM=1 cat data",
+        // Plain names that only share a prefix head with a
+        // selector family stay ordinary variables.
+        "GITHUB=1 cat data",
+        "GITLAB=1 cat data",
+        "WGETRC2=1 cat data",
+        "HGRCPATH2=1 cat data",
+        "GITHUB2=1 cat data",
+        "GITLAB2=1 cat data",
         "GH=1 cat data",
         "DISPLAYS=1 cat data",
         "CC1=1 cat data",
