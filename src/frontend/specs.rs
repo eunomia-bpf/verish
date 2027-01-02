@@ -425,6 +425,29 @@ fn enable_ok(args: &[Word]) -> Result<()> {
     }
 }
 
+/// Literal report-only `complete` arguments, mirroring the
+/// checker's `completeOk`: `-p` alone prints every completion
+/// specification, `-p` with one or more nonempty nonflag names
+/// prints those, and `-a` lists the commands that have one.
+/// Every form that installs a specification (`-F`, `-c`, `-C`,
+/// `-f`, `-d`, `-e`) and a bare `complete` stay opaque, as do
+/// dynamic words.
+fn complete_ok(args: &[Word]) -> Result<()> {
+    match args {
+        [flag] if matches!(flag.literal()?, "-p" | "-a") => Ok(()),
+        [flag, first, rest @ ..] if flag.literal()? == "-p" => {
+            ensure!(
+                rest.iter()
+                    .chain(std::iter::once(first))
+                    .all(|a| a.literal().is_ok_and(nonflag)),
+                "unsupported complete arguments"
+            );
+            Ok(())
+        }
+        _ => bail!("unsupported complete arguments"),
+    }
+}
+
 fn trap_ok(args: &[Word]) -> Result<()> {
     match args {
         [flag] if matches!(flag.literal()?, "-p" | "-l") => Ok(()),
@@ -697,6 +720,14 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         }
         "enable" => {
             enable_ok(args)?;
+            return Ok(None);
+        }
+        // `complete -p` and `complete -a` only print the shell's
+        // completion specifications from memory: they open no file
+        // and change no state the model tracks. The defining
+        // forms stay opaque. Analysis-only, like `enable`.
+        "complete" => {
+            complete_ok(args)?;
             return Ok(None);
         }
         "trap" => {
