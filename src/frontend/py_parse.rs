@@ -417,30 +417,60 @@ impl Sharing {
 /// Each target with its value, and whether the target gets exactly this value
 /// (and not, for example, one item of it).
 fn assignments(stmts: &[Stmt], out: &mut Vec<(String, Expr, bool)>) {
-    let mut add = |target: &Expr, value: &Expr, plain: bool| {
+    // A plain function, not a closure over `out`: the match below
+    // pushes to `out` in arms that have already called it, which a
+    // closure borrowing `out` for its lifetime forbids.
+    fn add(out: &mut Vec<(String, Expr, bool)>, target: &Expr, value: &Expr, plain: bool) {
         let mut names = Vec::new();
         target_names(target, &mut names);
         let plain = plain && matches!(target, Expr::Name(_));
         out.extend(names.into_iter().map(|name| (name, value.clone(), plain)));
-    };
+    }
     let mut bodies: Vec<&[Stmt]> = Vec::new();
     for stmt in stmts {
         match stmt {
-            Stmt::Assign(s) => s.targets.iter().for_each(|t| add(t, &s.value, true)),
-            Stmt::AnnAssign(s) => {
-                if let Some(value) = &s.value {
-                    add(&s.target, value, true);
+            Stmt::Assign(s) => {
+                s.targets.iter().for_each(|t| add(out, t, &s.value, true));
+                // An item store `d[k] = v` also makes `v` a part of
+                // `d`; `add` records nothing for a subscript target.
+                if let [target] = s.targets.as_slice()
+                    && let Expr::Subscript(sub) = target
+                    && let Expr::Name(container) = sub.value.as_ref()
+                {
+                    out.push((container.id.to_string(), s.value.as_ref().clone(), false));
                 }
             }
-            Stmt::AugAssign(s) => add(&s.target, &s.value, true),
+            Stmt::AnnAssign(s) => {
+                if let Some(value) = &s.value {
+                    add(out, &s.target, value, true);
+                }
+            }
+            Stmt::AugAssign(s) => {
+                // An augmented item store `d[k] += v` also makes `v`
+                // a part of `d`; `add` records nothing for a
+                // subscript target.
+                let item_store = match s.target.as_ref() {
+                    Expr::Subscript(sub) => match sub.value.as_ref() {
+                        Expr::Name(container) => {
+                            Some((container.id.to_string(), s.value.as_ref().clone()))
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                add(out, &s.target, &s.value, true);
+                if let Some((container, value)) = item_store {
+                    out.push((container, value, false));
+                }
+            }
             Stmt::For(s) => {
-                add(&s.target, &s.iter, false);
+                add(out, &s.target, &s.iter, false);
                 bodies.extend([&*s.body, &*s.orelse]);
             }
             Stmt::With(s) => {
                 for item in &s.items {
                     if let Some(target) = &item.optional_vars {
-                        add(target, &item.context_expr, false);
+                        add(out, target, &item.context_expr, false);
                     }
                 }
                 bodies.push(&s.body);
@@ -459,7 +489,7 @@ fn assignments(stmts: &[Stmt], out: &mut Vec<(String, Expr, bool)>) {
             _ => {
                 if let Some((receiver, args)) = mutator(stmt) {
                     let receiver = Expr::Name(receiver.clone());
-                    args.iter().for_each(|arg| add(&receiver, arg, true));
+                    args.iter().for_each(|arg| add(out, &receiver, arg, true));
                 }
             }
         }
@@ -1961,6 +1991,42 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
             let [target] = s.targets.as_slice() else {
                 bail!("multiple targets")
             };
+            // `name[key] = value` stores one item of a plain data
+            // container: the key and the value are evaluated, so they
+            // decide through the one generic `call_pure` rule over
+            // the container, exactly as `rows.append(v)` does, and
+            // the store lowers as an assignment of that rule so the
+            // shared-object pass propagates the value to every alias.
+            // A file handle, a `Path`, a module or a nested receiver,
+            // or a slice key, stays opaque, so no read in the key or
+            // the value is dropped.
+            if let Expr::Subscript(sub) = target
+                && let Expr::Name(container) = sub.value.as_ref()
+            {
+                ensure!(
+                    holds_data(bindings, container.id.as_str()),
+                    "item store through a non-data container"
+                );
+                ensure!(
+                    !matches!(sub.slice.as_ref(), Expr::Slice(_)),
+                    "item store with a slice key"
+                );
+                let key = value(bindings, &sub.slice)?;
+                let val = value(bindings, &s.value)?;
+                return Ok(Statement::Assign {
+                    var: container.id.to_string(),
+                    expr: Value::CallPure {
+                        args: vec![
+                            Value::Var {
+                                name: container.id.to_string(),
+                            },
+                            Value::CallPure {
+                                args: vec![key, val],
+                            },
+                        ],
+                    },
+                });
+            }
             let var = name(target)?.to_owned();
             let expr = value(bindings, &s.value)?;
             record(bindings, &var, &s.value, &expr);
@@ -1986,6 +2052,39 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
         // and no per-operator semantics is written. The name's binding
         // is invalidated afterwards: the new value is not the old one.
         Stmt::AugAssign(s) => {
+            // An augmented item store `name[key] += value` reads the
+            // old item, then stores the result: the key and the
+            // right-hand side decide through the one generic
+            // `call_pure` rule over the container, as a plain item
+            // store does, and the same non-data and slice refusals
+            // apply.
+            if let Expr::Subscript(sub) = s.target.as_ref()
+                && let Expr::Name(container) = sub.value.as_ref()
+            {
+                ensure!(
+                    holds_data(bindings, container.id.as_str()),
+                    "augmented item store through a non-data container"
+                );
+                ensure!(
+                    !matches!(sub.slice.as_ref(), Expr::Slice(_)),
+                    "augmented item store with a slice key"
+                );
+                let key = value(bindings, &sub.slice)?;
+                let val = value(bindings, &s.value)?;
+                return Ok(Statement::Assign {
+                    var: container.id.to_string(),
+                    expr: Value::CallPure {
+                        args: vec![
+                            Value::Var {
+                                name: container.id.to_string(),
+                            },
+                            Value::CallPure {
+                                args: vec![key, val],
+                            },
+                        ],
+                    },
+                });
+            }
             let var = name(&s.target)?.to_owned();
             let expr = Value::CallPure {
                 args: vec![Value::Var { name: var.clone() }, value(bindings, &s.value)?],

@@ -521,6 +521,25 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "import os\ndel os['k']"
 #guard rejects "d = {}\ndel d['a']['b']"
 #guard rejects "d = {}\ndel d[1:2]"
+-- `name[key] = value` on a plain data container lowers as an
+-- assignment of the generic `callPure` rule over the container, the
+-- key and the value; `updateShared` propagates the stored value to
+-- every alias. A file handle, a `Path`, a module, a nested receiver
+-- or a slice key, or an unbound name, stays refused.
+#guard accepts "d = {}\nd[open('a').read()] = open('b').read()" ["read w/a", "read w/b"]
+#guard accepts "d = {}\nd['k'] = open('a').read()\nprint(d)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "d = {}\ne = d\nd['k'] = open('a').read()\nprint(e)" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "d = {}\nd['k'] += open('a').read()" ["read w/a"]
+#guard rejects "f = open('a')\nf['k'] = 1"
+#guard rejects "from pathlib import Path\np = Path('d')\np['k'] = 1"
+#guard rejects "import os\nos['k'] = 1"
+#guard rejects "d = {}\nd['a']['b'] = 1"
+#guard rejects "d = {}\nd[1:2] = 1"
+#guard rejects "d['k'] = 1"
+#guard rejects "f = open('a')\nf['k'] += 1"
+#guard rejects "d = {}\nd[1:2] += 1"
+#guard rejects "if True:\n    d['k'] = 1"
 #guard accepts "assert open('a').read()\nprint(open('b').read())"
   ["read w/a", "read w/b", "flow w/b __stdout__"]
 #guard accepts "assert True, open('a').read()" ["read w/a", "flow w/a __stdout__"]
@@ -1056,6 +1075,13 @@ private def rejects (src : String) : Bool := (translate src).isNone
   ["read w/a", "flow w/a __stdout__"]
 #guard accepts "x = open('a').read()\nl = [1]\np = []\np.append(l)\nl.append(x)\nprint('b')"
   ["read w/a"]
+-- An item store also reaches each name sharing the container.
+#guard accepts "x = open('a').read()\nl = [1]\nm = l\nl[0] = x\nprint(m)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nl = [1]\np = []\np.append(l)\nl[0] = x\nprint(p)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nl = [1]\nd = {}\nd.setdefault('k', l)\nl[0] = x\nprint(d)"
+  ["read w/a", "flow w/a __stdout__"]
 
 -- Closed files, syntax errors and non-ASCII source.
 #guard rejects "with open('a') as f:\n    pass\nf.read()"

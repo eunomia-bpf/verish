@@ -3629,21 +3629,80 @@ fn assert_annotated_augmented_and_delete_decide_generic_shapes() -> Result<()> {
         tree["stmts"][2]["expr"],
         json!({"e":"stdout","val":{"e":"var","name":"d"}})
     );
+    // `name[key] = value` on a plain data container lowers as an
+    // assignment of the one generic `call_pure` rule over the
+    // container, the key and the value, so a read in either reaches
+    // the checker and a later alias keeps the value.
+    let tree = f.ast(
+        "py",
+        r#"d = {}; d[open("data").read()] = open("b").read(); print(d)"#,
+    )?;
+    assert_eq!(
+        tree["stmts"][1],
+        json!({"op":"assign","var":"d","expr":pure(json!([
+            {"e":"var","name":"d"},
+            pure(json!([file.clone(), {"e":"open","mode":"r","path":{"e":"lit_str","v":"b"}}]))
+        ]))})
+    );
+    assert_eq!(
+        tree["stmts"][2]["expr"],
+        json!({"e":"stdout","val":{"e":"var","name":"d"}})
+    );
+    // An augmented item store decides the key and the right-hand
+    // side the same way, and a shared alias keeps the stored value.
+    let tree = f.ast(
+        "py",
+        r#"d = {}; e = d; d['k'] = open("data").read(); print(e)"#,
+    )?;
+    assert_eq!(
+        tree["stmts"][2],
+        json!({"op":"assign","var":"d","expr":pure(json!([
+            {"e":"var","name":"d"}, pure(json!([{"e":"lit_str","v":"k"}, file.clone()]))
+        ]))})
+    );
+    assert_eq!(
+        tree["stmts"][3],
+        json!({"op":"assign","var":"e","expr":pure(json!([
+            {"e":"var","name":"e"}, {"e":"var","name":"d"}
+        ]))})
+    );
+    assert_eq!(
+        tree["stmts"][4]["expr"],
+        json!({"e":"stdout","val":{"e":"var","name":"e"}})
+    );
+    let tree = f.ast("py", r#"d = {}; d['k'] += open("data").read()"#)?;
+    assert_eq!(
+        tree["stmts"][1],
+        json!({"op":"assign","var":"d","expr":pure(json!([
+            {"e":"var","name":"d"}, pure(json!([{"e":"lit_str","v":"k"}, file.clone()]))
+        ]))})
+    );
     // Refusals: tuple targets, bare annotations, non-name targets,
-    // assignments inside control flow, and deletes through a file
-    // handle, a `Path`, a module, a nested receiver or a slice key.
+    // assignments inside control flow, deletes through a file
+    // handle, a `Path`, a module, a nested receiver or a slice key,
+    // and item stores through a file handle, a `Path`, a module, a
+    // nested receiver or a slice key, or on an unbound name.
     for code in [
         "x, y: str = open(\"data\")",
         "x: str",
         "if True:\n    x: str = open(\"data\")",
         "if True:\n    n += 1",
         "if True:\n    del f",
+        "if True:\n    d = {}; d['k'] = open(\"data\")",
         "f = open(\"data\"); del f['k']",
         "from pathlib import Path; p = Path('d'); del p['k']",
         "import os; del os['k']",
         "d = {}; del d['a']['b']",
         "d = {}; del d[1:2]",
         "del x, y",
+        "f = open(\"data\"); f['k'] = 1",
+        "from pathlib import Path; p = Path('d'); p['k'] = 1",
+        "import os; os['k'] = 1",
+        "d = {}; d['a']['b'] = 1",
+        "d = {}; d[1:2] = 1",
+        "d = {}; d['k'] += 1; d[1:2] += 1",
+        "d['k'] = 1",
+        "f = open(\"data\"); f['k'] += 1",
     ] {
         let tree = f.ast("py", code)?;
         assert!(

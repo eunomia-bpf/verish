@@ -1317,6 +1317,25 @@ def stmts : Nat → Scope → List Ast → Nat → Bool → Option (Scope × Lis
       | .node .Import [.seq names, .int 0] _ => imports false Γ names
       | .node .ImportFrom [.ident m, .seq names, .int 0, .int 0] _ =>
         if text m == "pathlib" then imports true Γ names else none
+      | .node .Assign [.seq [.node .Subscript [.node .Name (.ident x :: _) _, key, _] _], v, _] _ =>
+        -- `name[key] = value` stores one item of a plain data
+        -- container: the key and the value are evaluated, so they
+        -- decide through the one generic `callPure` rule over the
+        -- container, and the store lowers as an assignment of that
+        -- rule, exactly as `rows.append(v)` does, so `updateShared`
+        -- propagates the value to every alias. A file handle, a
+        -- `Path`, a module or a nested receiver, or a slice key,
+        -- stays refused, so no read in the key or the value is
+        -- dropped.
+        match Γ.lookup (text x), key with
+        | some .data, .node .Slice _ _ => none
+        | some .data, _ =>
+          match expr Γ n key, expr Γ n v with
+          | some k, some val =>
+            some (Γ, [.assign (text x)
+              (.callPure [.var (text x), .callPure [k, val]])])
+          | _, _ => none
+        | _, _ => none
       | .node .Assign [.seq [.node .Name (.ident x :: _) _], v, _] _ => assign Γ n (text x) v
       -- An annotated assignment with a value is an ordinary assignment
       -- once the annotation is a type expression; a bare annotation
@@ -1332,6 +1351,21 @@ def stmts : Nat → Scope → List Ast → Nat → Bool → Option (Scope × Lis
       -- the checker decides both sides' effects and no per-operator
       -- semantics is written. The name's binding is invalidated
       -- afterwards: the new value is not the old one.
+      | .node .AugAssign [.node .Subscript [.node .Name (.ident x :: _) _, key, _] _, _, v] _ =>
+        -- An augmented item store `name[key] += value` reads the old
+        -- item, then stores the result: the key and the right-hand
+        -- side decide through the one generic `callPure` rule over
+        -- the container, as a plain item store does, and the same
+        -- non-data and slice refusals apply.
+        match Γ.lookup (text x), key with
+        | some .data, .node .Slice _ _ => none
+        | some .data, _ =>
+          match expr Γ n key, expr Γ n v with
+          | some k, some val =>
+            some (Γ, [.assign (text x)
+              (.callPure [.var (text x), .callPure [k, val]])])
+          | _, _ => none
+        | _, _ => none
       | .node .AugAssign [.node .Name (.ident x :: _) _, _, v] _ =>
         match expr Γ n v, ((text x, .data) :: Γ.filter fun p => p.1 != text x) with
         | some rhs, Γ' => some (Γ', [.assign (text x) (.callPure [.var (text x), rhs])])
@@ -1544,9 +1578,13 @@ def assignments : Nat → Ast → List (String × Ast × Bool)
     | .node .Assign [.seq targets, v, _] _ =>
       targets.flatMap fun t => match t with
         | .node .Name (.ident x :: _) _ => [(text x, v, true)]
+        -- An item store `d[k] = v` makes `v` a part of `d`.
+        | .node .Subscript [.node .Name (.ident x :: _) _, _, _] _ => [(text x, v, false)]
         | _ => ((forTargetNames t).getD []).map (·, v, false)
     | .node .AnnAssign [.node .Name (.ident x :: _) _, _, v, _] _
     | .node .AugAssign [.node .Name (.ident x :: _) _, _, v] _ => [(text x, v, true)]
+    | .node .AugAssign [.node .Subscript [.node .Name (.ident x :: _) _, _, _] _, _, v] _ =>
+      [(text x, v, false)]
     | .node .For (target :: iter :: rest) _ =>
       ((forTargetNames target).getD []).map (·, iter, false) ++ rest.flatMap (assignments n)
     | .node .withitem_ [ctx, .node .Name (.ident x :: _) _] _ => [(text x, ctx, false)]
