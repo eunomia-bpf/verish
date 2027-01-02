@@ -3615,15 +3615,34 @@ fn assert_annotated_augmented_and_delete_decide_generic_shapes() -> Result<()> {
     assert_eq!(tree["stmts"].as_array().map(Vec::len), Some(1));
     let tree = f.ast("py", r#"f = open("data"); del f"#)?;
     assert_eq!(tree["stmts"][1]["op"], "expr");
+    // `del name[key]` on a plain data container decides the key
+    // through the one generic `call_pure` rule and keeps the
+    // container binding, so a later use still resolves to it.
+    let tree = f.ast("py", r#"d = {}; del d[open("data").read()]; print(d)"#)?;
+    assert_eq!(
+        tree["stmts"][1],
+        json!({"op":"expr","expr":pure(json!([
+            {"e":"var","name":"d"}, file.clone()
+        ]))})
+    );
+    assert_eq!(
+        tree["stmts"][2]["expr"],
+        json!({"e":"stdout","val":{"e":"var","name":"d"}})
+    );
     // Refusals: tuple targets, bare annotations, non-name targets,
-    // assignments inside control flow, and container deletes.
+    // assignments inside control flow, and deletes through a file
+    // handle, a `Path`, a module, a nested receiver or a slice key.
     for code in [
         "x, y: str = open(\"data\")",
         "x: str",
         "if True:\n    x: str = open(\"data\")",
         "if True:\n    n += 1",
         "if True:\n    del f",
-        "d = {}; del d['k']",
+        "f = open(\"data\"); del f['k']",
+        "from pathlib import Path; p = Path('d'); del p['k']",
+        "import os; del os['k']",
+        "d = {}; del d['a']['b']",
+        "d = {}; del d[1:2]",
         "del x, y",
     ] {
         let tree = f.ast("py", code)?;

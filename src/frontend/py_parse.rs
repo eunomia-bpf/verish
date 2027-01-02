@@ -2041,12 +2041,39 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
         }
         // `del name` removes a name binding; it touches no file. Drop
         // the binding so a later use of the name does not resolve to a
-        // stale file handle or path. Deleting through a container is
-        // not a name binding and stays opaque.
+        // stale file handle or path. `del name[key]` removes one entry
+        // from a plain data container: the key is evaluated, so it
+        // decides through the one generic `call_pure` rule and the
+        // container binding is kept. A file handle, a `Path`, a module
+        // or a nested receiver, or a slice key, stays opaque, so no
+        // read in the receiver or the key is dropped.
         Stmt::Delete(s) => {
             let [target] = s.targets.as_slice() else {
                 bail!("multiple delete targets")
             };
+            if let Expr::Subscript(sub) = target
+                && let Expr::Name(container) = sub.value.as_ref()
+            {
+                ensure!(
+                    holds_data(bindings, container.id.as_str()),
+                    "delete through a non-data container"
+                );
+                ensure!(
+                    !matches!(sub.slice.as_ref(), Expr::Slice(_)),
+                    "delete with a slice key"
+                );
+                let key = value(bindings, &sub.slice)?;
+                return Ok(Statement::Expr {
+                    expr: Value::CallPure {
+                        args: vec![
+                            Value::Var {
+                                name: container.id.to_string(),
+                            },
+                            key,
+                        ],
+                    },
+                });
+            }
             let var = name(target)?.to_owned();
             bindings.retain(|(name, _)| *name != var);
             Ok(Statement::Expr {
