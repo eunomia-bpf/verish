@@ -450,7 +450,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend" | "umask" | "ulimit"
   | "dirs"
   | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" | "trap"
-  | "alias" | "unalias" | "history" | "times" | "getopts" => []
+  | "alias" | "unalias" | "history" | "times" | "getopts" | "compgen" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -1101,6 +1101,25 @@ def typeArgsOk : List String → Bool
         && typeArgsOk rest
     else rest.isEmpty || typeArgsOk rest
 
+/-- `compgen` lists names the shell already knows from in-memory
+tables. `-a` (aliases), `-e` (exported variables), `-k`
+(keywords), `-s` (settable variables) and `-v` (variables) read
+no file, bind nothing and run nothing, so they report no events,
+with at most one literal prefix word. `-c` and `-f` scan the
+search path and the filesystem, `-d` reads the user database,
+`-u` the host table, `-A` combines file and name sources, and
+`-C`, `-F`, `-G`, `-W`, `-X`, `-o` and `-p` take or run a
+callback, a glob, a word list or an option string, so all stay
+refused, as do clusters, extra operands and dynamic words. -/
+def compgenOk : List String → Bool
+  | [] => true
+  | a :: rest =>
+    match a.toList with
+    | '-' :: [c] =>
+      (c == 'a' || c == 'e' || c == 'k' || c == 's' || c == 'v')
+        && (rest.isEmpty || (rest.length == 1 && !rest[0]!.startsWith "-"))
+    | _ => false
+
 /-- `dirs` with no argument lists the directory stack, and `-v`
 (numbered) and `-l` (long form), in any cluster such as `-vl`,
 only change how the stack is printed: neither opens a file nor
@@ -1201,6 +1220,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "fc" => fcOk args
   | "logout" => logoutOk args
   | "alias" => aliasOk args
+  | "compgen" => compgenOk args
   | "getopts" => getoptsOk args
   | "times" => timesOk args
   | "unalias" => unaliasOk args
@@ -1326,7 +1346,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
   | "fg" | "bg" | "suspend" | "umask" | "ulimit" | "dirs"
   | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" | "trap"
-  | "alias" | "unalias" | "history" | "times" | "getopts" => true
+  | "alias" | "unalias" | "history" | "times" | "getopts" | "compgen" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -2323,6 +2343,77 @@ theorem cmdEvents_getopts_missing_name :
 theorem cmdEvents_getopts_extra :
     cmdEvents ["w"] "getopts" ["ab:c", "opt", "extra"] = none := by
   simp [cmdEvents, toolOptionsOk, getoptsOk]
+
+theorem cmdEvents_compgen_no_args :
+    cmdEvents ["w"] "compgen" [] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, compgenOk]
+
+theorem cmdEvents_compgen_in_memory_table :
+    cmdEvents ["w"] "compgen" ["-v"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, compgenOk]
+
+theorem cmdEvents_compgen_prefix :
+    cmdEvents ["w"] "compgen" ["-a", "ll"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, compgenOk]
+
+theorem compgenOk_table_with_any_prefix :
+    ∀ (flag : String) (pre : String),
+      (flag = "-a" ∨ flag = "-e" ∨ flag = "-k" ∨ flag = "-s" ∨ flag = "-v")
+        → !pre.startsWith "-" → compgenOk [flag, pre] = true := by
+  intro flag pre hflag hprefix
+  rcases hflag with rfl | rfl | rfl | rfl | rfl <;> simp [compgenOk, hprefix]
+
+theorem compgenOk_refuses_filesystem_scan :
+    ∀ (pre : String), compgenOk ["-f", pre] = false := by
+  intro pre
+  simp [compgenOk]
+
+theorem compgenOk_refuses_command_search :
+    ∀ (pre : String), compgenOk ["-c", pre] = false := by
+  intro pre
+  simp [compgenOk]
+
+theorem compgenOk_refuses_user_database :
+    ∀ (pre : String), compgenOk ["-d", pre] = false := by
+  intro pre
+  simp [compgenOk]
+
+theorem compgenOk_refuses_host_table :
+    ∀ (pre : String), compgenOk ["-u", pre] = false := by
+  intro pre
+  simp [compgenOk]
+
+theorem compgenOk_refuses_callback :
+    ∀ (cb : String) (pre : String), compgenOk ["-C", cb, pre] = false := by
+  intro cb pre
+  simp [compgenOk]
+
+theorem compgenOk_refuses_word_list :
+    ∀ (words : String) (pre : String), compgenOk ["-W", words, pre] = false := by
+  intro words pre
+  simp [compgenOk]
+
+theorem compgenOk_refuses_flag_prefix :
+    ∀ (flag : String), flag.startsWith "-" → compgenOk ["-v", flag] = false := by
+  intro flag hflag
+  simp [compgenOk, hflag]
+
+theorem compgenOk_refuses_extra_operands :
+    ∀ (a b : String), compgenOk ["-v", a, b] = false := by
+  intro a b
+  simp [compgenOk]
+
+theorem compgenOk_refuses_cluster :
+    compgenOk ["-av"] = false := by
+  simp [compgenOk]
+
+theorem cmdEvents_compgen_filesystem :
+    cmdEvents ["w"] "compgen" ["-f", "da"] = none := by
+  simp [cmdEvents, toolOptionsOk, compgenOk]
+
+theorem cmdEvents_compgen_callback :
+    cmdEvents ["w"] "compgen" ["-C", "fn", "da"] = none := by
+  simp [cmdEvents, toolOptionsOk, compgenOk]
 
 theorem cmdEvents_times_no_args :
     cmdEvents ["w"] "times" [] = some [] := by

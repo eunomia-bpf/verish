@@ -55,6 +55,16 @@ alone, or one or more names without `=`) only drops alias
 entries, which the checker does not track, and reports no
 effects; `-v`, `--`, `name=value` and dynamic words stay
 opaque.
+`compgen` with no argument, or with one of the in-memory table
+flags `-a` (aliases), `-e` (exported variables), `-k`
+(keywords), `-s` (settable variables) or `-v` (variables) and at
+most one literal prefix word, lists only names the shell already
+knows: it opens no file, binds nothing and runs nothing, so it
+reports no effects. The filesystem (`-f`), command-search (`-c`),
+user-database (`-d`) and host-table (`-u`) sources, combined
+sources (`-A`), and the callback (`-C`, `-F`), glob (`-G`), word
+list (`-W`), filter (`-X`), option (`-o`) and prefix-invocation
+(`-p`) forms stay opaque.
 `dirs` with no argument lists the directory stack, and `-v`
 (numbered) and `-l` (long form), in any cluster such as `-vl`,
 only change how it is printed: it opens no file and changes

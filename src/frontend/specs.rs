@@ -484,6 +484,25 @@ fn times_ok(args: &[Word]) -> Result<()> {
     Ok(())
 }
 
+/// `compgen` report forms the checker accepts (`compgenOk`): no
+/// argument, or one of the in-memory table flags `-a`, `-e`, `-k`,
+/// `-s` or `-v` with at most one literal non-flag prefix word.
+/// The filesystem, command-search, user-database, host-table,
+/// callback, glob and word-list forms stay opaque, as do clusters,
+/// flag-like prefixes and dynamic words. It is analysis-only and
+/// has no native lowering.
+fn compgen_ok(args: &[Word]) -> Result<()> {
+    match args {
+        [] => Ok(()),
+        [flag] if matches!(flag.literal()?, "-a" | "-e" | "-k" | "-s" | "-v") => Ok(()),
+        [flag, prefix] if matches!(flag.literal()?, "-a" | "-e" | "-k" | "-s" | "-v") => {
+            ensure!(nonflag(prefix.literal()?), "unsupported compgen arguments");
+            Ok(())
+        }
+        _ => bail!("unsupported compgen arguments"),
+    }
+}
+
 /// Literal report-only `alias` arguments, mirroring the checker's
 /// `aliasOk`: no argument, `-p`, or one nonempty nonflag name with
 /// no `=`. A `name=value` word defines an alias, so it and any
@@ -710,6 +729,17 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         // opaque. It is analysis-only and has no native lowering.
         "times" => {
             times_ok(args)?;
+            return Ok(None);
+        }
+        // `compgen` lists names the shell already knows from
+        // in-memory tables only: `-a` aliases, `-e` exported
+        // variables, `-k` keywords, `-s` settable variables and
+        // `-v` variables, with at most one literal prefix word.
+        // The filesystem, command-search, user-database,
+        // host-table, callback, glob and word-list forms stay
+        // opaque. It is analysis-only and has no native lowering.
+        "compgen" => {
+            compgen_ok(args)?;
             return Ok(None);
         }
         // `alias` (no argument, `-p` or one name) and `history`
