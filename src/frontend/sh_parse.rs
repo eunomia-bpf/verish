@@ -144,15 +144,37 @@ impl Word {
 /// these itself, so a loop over them does not see its items.
 fn special_variable(name: &str) -> bool {
     const PREFIXES: &[&str] = &[
-        "LD_", "GLIBC_", "MALLOC_", "GCONV_", "BASH", "COMP_", "PROMPT", "PYTHON", "GIT_", "CURL_",
-        "SSL", "OPENSSL_", "SSH_", "XDG_", "GREP_", "LESS", "RES_", "HIST", "EPOCH", "RIPGREP_",
+        "LD_",
+        "GLIBC_",
+        "MALLOC_",
+        "GCONV_",
+        "BASH",
+        "COMP_",
+        "PROMPT",
+        "PYTHON",
+        "GIT_",
+        "CURL_",
+        "SSL",
+        "OPENSSL_",
+        "SSH_",
+        "XDG_",
+        "GREP_",
+        "LESS",
+        "RES_",
+        "HIST",
+        "EPOCH",
+        "RIPGREP_",
         // Runtime and tool search-path and credential families:
         // their value names a directory a runtime searches for
         // modules or a file that holds credentials, so a change
         // selects other code or another identity, as with
         // `NODE_PATH`, `PERL5LIB`, `RUBYLIB`, `CLASSPATH`,
         // `GNUPGHOME`, `KUBECONFIG` or `AWS_PROFILE`.
-        "NODE_", "PERL5", "RUBY", "JAVA_", "AWS_",
+        "NODE_",
+        "PERL5",
+        "RUBY",
+        "JAVA_",
+        "AWS_",
         // Tool families whose names select the index, registry,
         // configuration directory or plugin search path a later
         // command reads, so a change selects other code or another
@@ -160,8 +182,19 @@ fn special_variable(name: &str) -> bool {
         // `UV_INDEX_URL`, `GH_CONFIG_DIR` or `QT_PLUGIN_PATH`.
         // The prefix stops at the underscore, so plain names such
         // as `PIP`, `NPM` or `GH` stay ordinary variables.
-        "PIP_", "NPM_", "UV_", "GH_", "PYENV_", "CONDA_", "AZURE_", "KRB5_", "SUDO_", "QT_",
-        "CARGO_", "RUSTUP_", "NVM_",
+        "PIP_",
+        "NPM_",
+        "UV_",
+        "GH_",
+        "PYENV_",
+        "CONDA_",
+        "AZURE_",
+        "KRB5_",
+        "SUDO_",
+        "QT_",
+        "CARGO_",
+        "RUSTUP_",
+        "NVM_",
         // The Go family: every `GO...` name selects the build
         // cache, module proxy, toolchain root or flags a later
         // `go` command uses, so a change selects other code or
@@ -169,6 +202,57 @@ fn special_variable(name: &str) -> bool {
         // `GOFLAGS`. The bare prefix matches the `PYTHON` and
         // `RUBY` families above.
         "GO",
+        // Container and cloud hosts and credentials: their value
+        // names the daemon or API host, a token or a configuration
+        // directory a later command uses, so a change selects
+        // another host or another identity, as with `DOCKER_HOST`,
+        // `PODMAN_AUTH`, `GITHUB_TOKEN`, `GITLAB_CI`,
+        // `GOOGLE_APPLICATION_CREDENTIALS` or `CLOUDSDK_CORE_PROJECT`.
+        "DOCKER_",
+        "PODMAN_",
+        "GITHUB_",
+        "GITLAB_",
+        "GOOGLE_",
+        "CLOUDSDK_",
+        // Secrets stores: their value names the server, the
+        // authentication token or a credential file a later
+        // command uses, so a change selects another identity, as
+        // with `VAULT_TOKEN`, `VAULT_ADDR` or `CONSUL_TOKEN`.
+        "VAULT_",
+        "CONSUL_",
+        // Databases: their value names the host, port, database,
+        // user or password a later command connects with, so a
+        // change selects another host or another identity, as
+        // with `PGHOST`, `PGPASSWORD`, `MYSQL_PWD` or
+        // `MONGO_URI`. The bare `PG` prefix, like `GO` above,
+        // also covers plain `PG` itself.
+        "PG",
+        "MYSQL_",
+        "MONGO_",
+        // Other runtimes and tool registries: their value names
+        // the registry, the configuration directory, the cache
+        // or the host a later command uses, so a change selects
+        // other code or another host, as with `BUN_INSTALL_CACHE_DIR`,
+        // `DENO_DIR`, `PHP_INI_SCAN_DIR`, `VOLTA_HOME`,
+        // `POETRY_HOME`, `YARN_GLOBAL_FOLDER`, `PNPM_HOME`,
+        // `DOTNET_ROOT`, `NUGET_PACKAGES`, `JULIA_DEPOT_PATH`,
+        // `LUA_PATH`, `HEX_API_KEY`, `MIX_HOME` or `SBT_OPTS`.
+        // The prefixes stop at the underscore, so plain names
+        // such as `BUN`, `DENO`, `YARN` or `HEX` stay ordinary.
+        "BUN_",
+        "DENO_",
+        "PHP_",
+        "VOLTA_",
+        "POETRY_",
+        "YARN_",
+        "PNPM_",
+        "DOTNET_",
+        "NUGET_",
+        "JULIA_",
+        "LUA_",
+        "HEX_",
+        "MIX_",
+        "SBT_",
     ];
     const NAMES: &[&str] = &[
         "_",
@@ -280,6 +364,11 @@ fn special_variable(name: &str) -> bool {
         "PPID",
         "PS0",
         "PS4",
+        // Configuration files that a tool reads on startup: their
+        // value names the file whose contents select other code,
+        // as with `WGETRC` or `IRBRC`.
+        "WGETRC",
+        "IRBRC",
     ];
     NAMES.contains(&name)
         || PREFIXES.iter().any(|prefix| name.starts_with(prefix))
