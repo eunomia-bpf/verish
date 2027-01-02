@@ -408,6 +408,18 @@ fn times_ok(args: &[Word]) -> Result<()> {
     Ok(())
 }
 
+/// Literal report-only `kill` arguments, mirroring the checker's
+/// `killOk`: `-l` or `-L` alone prints the signal name and
+/// number table. Any form naming a process, job or signal sends
+/// a signal the model does not describe, so those forms stay
+/// opaque, as does a bare `kill` and a dynamic word.
+fn kill_ok(args: &[Word]) -> Result<()> {
+    match args {
+        [flag] if flag.literal()? == "-l" || flag.literal()? == "-L" => Ok(()),
+        _ => bail!("unsupported kill arguments"),
+    }
+}
+
 /// Literal report-only `alias` arguments, mirroring the checker's
 /// `aliasOk`: no argument, `-p`, or one nonempty nonflag name with
 /// no `=`. A `name=value` word defines an alias, so it and any
@@ -621,6 +633,13 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         // opaque. It is analysis-only and has no native lowering.
         "times" => {
             times_ok(args)?;
+            return Ok(None);
+        }
+        // `kill -l`/`-L` only prints the signal table: it sends
+        // no signal and opens no file. Signalling forms stay
+        // opaque. It is analysis-only and has no native lowering.
+        "kill" => {
+            kill_ok(args)?;
             return Ok(None);
         }
         // `alias` (no argument, `-p` or one name) and `history`
