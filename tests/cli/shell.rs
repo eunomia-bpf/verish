@@ -4398,6 +4398,17 @@ fn changes_of_special_variables_stay_opaque() -> Result<()> {
         "export MAGIC=data; file data",
         "RIPGREP_CONFIG_PATH=data rg a data",
         "export RIPGREP_CONFIG_PATH=data; rg a data",
+        // These end in a credential suffix, so a change can hand
+        // a later command a secret the checker does not model.
+        "DB_PASSWORD=x psql data",
+        "export GITHUB_TOKEN=x; gh auth status",
+        "AWS_SECRET_ACCESS_KEY=x aws sts get-caller-identity",
+        "API_KEY=x curl https://x",
+        "MY_PRIVATE_KEY=x ssh -i key host",
+        "unset DB_PASSWORD; psql data",
+        "for MY_TOKEN in x; do echo hi; done",
+        "read DB_PASSWORD; psql data",
+        "((MY_TOKEN = 1)); echo hi",
         // These select the certificate database a TLS client
         // trusts, as `SSL_CERT_FILE` and `CURL_CA_BUNDLE` do.
         "NSS_CONFIG_DIR=/x curl https://x",
@@ -4529,6 +4540,12 @@ fn changes_of_special_variables_stay_opaque() -> Result<()> {
         "CFLAGSX=1 cat data",
         "NSS=1 cat data",
         "NSSDIR2=1 cat data",
+        // Names that only contain a credential word stay
+        // ordinary: the refusal is on the exact suffix.
+        "TOKENIZER=1 cat data",
+        "SECRETARY=1 cat data",
+        "PASSWORD_HINT=1 cat data",
+        "MY_TOKEN_X=1 cat data",
         "PS1x=1 cat data",
         "VIRTUAL_ENVS=1 cat data",
         "x=5; ((x++))",

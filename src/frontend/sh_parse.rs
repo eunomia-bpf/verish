@@ -315,9 +315,29 @@ fn special_variable(name: &str) -> bool {
         "PS0",
         "PS4",
     ];
+    // A name ending in a credential suffix holds a secret that a
+    // later command reads, so a change can hand it a value the
+    // checker does not model, as `http_proxy` does for a host.
+    // The match is on the exact suffix, so `TOKENIZER`,
+    // `SECRETARY` or `PASSWORD_HINT` stay ordinary variables.
+    const CREDENTIAL_SUFFIXES: &[&str] = &[
+        "_PASSWORD",
+        "_PASSWD",
+        "_SECRET",
+        "_TOKEN",
+        "_API_KEY",
+        "_ACCESS_KEY",
+        "_PRIVATE_KEY",
+        "_CREDENTIAL",
+        "_CREDENTIALS",
+    ];
     NAMES.contains(&name)
         || PREFIXES.iter().any(|prefix| name.starts_with(prefix))
         || name.to_ascii_lowercase().ends_with("_proxy")
+        || CREDENTIAL_SUFFIXES.iter().any(|suffix| {
+            let upper = name.to_ascii_uppercase();
+            upper.ends_with(suffix) || upper == suffix.trim_start_matches('_')
+        })
 }
 
 /// The names in the text of arithmetic commands.
