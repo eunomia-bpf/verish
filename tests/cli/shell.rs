@@ -4162,6 +4162,20 @@ fn changes_of_special_variables_stay_opaque() -> Result<()> {
         "RUBYOPT=-r./x ruby -e '1'",
         "JAVA_TOOL_OPTIONS=-javaagent:./x.jar java -version",
         "unset NODE_OPTIONS; node -e '1'",
+        // These name a search path or a credential file that a
+        // runtime or tool reads.
+        "NODE_PATH=secret node -e '1'",
+        "export PERL5LIB=secret; perl -e '1'",
+        "RUBYLIB=secret ruby -e '1'",
+        "CLASSPATH=secret java -version",
+        "GNUPGHOME=secret gpg --list-keys",
+        "KUBECONFIG=secret kubectl get pods",
+        "AWS_PROFILE=secret aws sts get-caller-identity",
+        "export DOCKER_CONFIG=secret; docker ps",
+        "unset KUBECONFIG; kubectl get pods",
+        "for NODE_PATH in secret; do node -e '1'; done",
+        "read GNUPGHOME; gpg --list-keys",
+        "((CLASSPATH = 1)); java -version",
         "for PATH in sub; do cat data; done",
         "unset PATH; cat data",
         "read PATH; cat data",
@@ -4189,6 +4203,7 @@ fn changes_of_special_variables_stay_opaque() -> Result<()> {
     }
     for code in [
         "LC_ALL=C FOO=bar cat data",
+        "NODE=1 cat data",
         "x=5; ((x++))",
         "for _ in a b; do cat data; done",
         "for _ in a; do for _ in b; do cat data; done; done",
