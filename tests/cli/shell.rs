@@ -4150,6 +4150,11 @@ fn changes_of_special_variables_stay_opaque() -> Result<()> {
         "LD_PRELOAD=./x cat data",
         "PYTHONPATH=sub python3 -c 'import json'",
         "http_proxy=host cat data",
+        // These name a file that the command reads.
+        "MAGIC=data file data",
+        "export MAGIC=data; file data",
+        "RIPGREP_CONFIG_PATH=data rg a data",
+        "export RIPGREP_CONFIG_PATH=data; rg a data",
         "for PATH in sub; do cat data; done",
         "unset PATH; cat data",
         "read PATH; cat data",
