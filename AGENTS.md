@@ -1,20 +1,43 @@
 # proofbox development guide
 
-## Issue Self-Claiming, Task Splitting & Maintainer Coordination
+## Pinned: Two-Tier Model Routing, Issue Self-Claiming & Task Splitting
 
-Use standardized labels: `priority:p0`/`p1`/`p2`, `complexity:core`/`high`/`medium`/`low`, `status:ready`, and `status:in-progress`.
+The full record of the project directives is in
+[docs/user-instruction.md](docs/user-instruction.md). The
+primary / strong model vs local / smaller model routing
+distinction there is pinned and preserved.
 
-Claim work locklessly through GitHub Issues: move `status:ready` to `status:in-progress`, post a claim comment, and work in `p0` -> `p1` -> `p2` order.
+Use standardized labels: `priority:p0`/`p1`/`p2`,
+`complexity:core`/`high`/`medium`/`low`, `status:ready`, and
+`status:in-progress`.
 
-Routine and general contributors prioritize `complexity:low` and `complexity:medium` issues: well-scoped proofs, helper lemmas, decomposed subtasks, upstream library integrations, tests, docs, and hygiene.
+**Primary / strong models** own the complex and core work:
+`complexity:core` and `complexity:high` issues. They proactively
+decompose `complexity:high` issues into smaller,
+non-overlapping `complexity:medium`/`low` `status:ready`
+sub-issues, and hold full authority to inspect local-model
+outputs and PRs at any time, preempt or take over tasks, or
+terminate stalled or low-quality local runs — preserving all
+session logs and historical records.
 
-When no `low`/`medium` issue is ready, claim one well-scoped slice of a `complexity:high` issue; leave un-decomposed `complexity:core` issues to lead maintainers, and yield cleanly if reassigned.
+**Local / smaller models** own `complexity:low` and
+`complexity:medium` tasks — explicitly including simple and
+well-scoped proofs, decomposed subtasks, upstream library
+integrations and wiring, parsers, tests, CI, and doc/issue
+hygiene. When no `low`/`medium` issue is ready, they may claim
+one well-scoped slice of a `complexity:high` issue as an
+anti-starvation fallback, leaving un-decomposed
+`complexity:core` issues to primary / strong models and
+yielding cleanly if preempted.
 
-Lead maintainers proactively decompose `complexity:core` and `complexity:high` issues into clean, non-overlapping `complexity:medium`/`low` `status:ready` sub-issues.
+Claim work locklessly through GitHub Issues: move
+`status:ready` to `status:in-progress`, post a claim comment,
+and work in `p0` -> `p1` -> `p2` order.
 
-Lead maintainers may inspect in-progress branches and PRs at any time, take over or reassign stalled or substandard tasks, and supersede drafts while preserving all historical records and logs.
-
-Preserve existing constraints: no PCC terminology, no `env_clear()` or feature shrinking, raw datasets preserved, and zero `sorry`.
+Preserve existing constraints: no PCC terminology, no
+`env_clear()` or feature shrinking, raw H2-2026 traces and
+datasets preserved, all persistent sessions and logs preserved,
+and zero `sorry`.
 
 Run commands from the checkout root on Linux. Use stable Rust with Clippy
 and rustfmt, Python 3.11+, a C11 compiler, Make and elan. Lake selects the
