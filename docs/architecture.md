@@ -54,6 +54,12 @@ process times and opens no file either. `unalias` (`-a`
 alone, or one or more names without `=`) only drops alias
 entries, which the checker does not track, and reports no
 effects; `-v`, `--`, `name=value` and dynamic words stay
+opaque. `compgen` lists candidates from the shell's in-memory
+completion tables only (`-a`/`-b`/`-e`/`-k`/`-v`, or `-A`
+naming one of those tables, with at most one literal prefix):
+it opens no file and binds no variable. Actions that walk the
+file system, search `PATH` or consult the network or system
+databases, `-d`/`-f`/`-c`, and callback or word-list forms stay
 opaque.
 `dirs` with no argument lists the directory stack, and `-v`
 (numbered) and `-l` (long form), in any cluster such as `-vl`,
