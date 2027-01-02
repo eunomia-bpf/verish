@@ -604,6 +604,34 @@ fn test_and_bracket_preserve_file_primaries_and_refuse_others() -> Result<()> {
                 {"lit": "b"}
             ]),
         ),
+        // An assign-default of an ordinary name is one operand,
+        // masked like a variable: the checker decides its value.
+        (
+            "test \"${f:=data}\" = data",
+            "test",
+            json!([
+                assign_word("f", true, json!({"lit": "data"})),
+                {"lit": "="},
+                {"lit": "data"}
+            ]),
+        ),
+        (
+            "test -f \"${f:=data}\"",
+            "test",
+            json!([
+                {"lit": "-f"},
+                assign_word("f", true, json!({"lit": "data"}))
+            ]),
+        ),
+        (
+            "test ${f:=data} -nt b",
+            "test",
+            json!([
+                {"split": assign_word("f", true, json!({"lit": "data"}))},
+                {"lit": "-nt"},
+                {"lit": "b"}
+            ]),
+        ),
     ] {
         let tree = f.ast("sh", code)?;
         assert_eq!(tree["op"], "simple", "{code}");
@@ -627,6 +655,12 @@ fn test_and_bracket_preserve_file_primaries_and_refuse_others() -> Result<()> {
         "cat a[0]",
         "cat [!x]",
         "echo !x",
+        // An assign-default whose replacement is not one operand,
+        // or that writes a name the parser gates, stays opaque.
+        "test \"${f:=a b}\" = data",
+        "test \"${PATH:=/x}\" = data",
+        "test \"${f:=data}\" -eq 1",
+        "for f in data; do test \"${f:=other}\" = data; done",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
@@ -2350,6 +2384,37 @@ fn case_desugars_to_nested_if_else_with_test_conditions() -> Result<()> {
         "for f in a s?cret; do cat $f; done",
         "case a* in a) cat a ;; esac",
         "case x in x) for f in *; do cat $f; done ;; esac",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // An assign-default in the subject is one `test` operand, as in
+    // a command argument: the subject is expanded once, before any
+    // arm runs, and the checker decides the assign from the
+    // environment it binds.
+    let tree = f.ast("sh", "case \"${f:=a}\" in a) cat a ;; esac")?;
+    assert_eq!(tree["op"], "if_else", "case assign-default subject");
+    assert_eq!(
+        tree["cond"]["args"][0],
+        assign_word("f", true, json!({"lit": "a"}))
+    );
+    // The same form works as a bare `test` operand.
+    let tree = f.ast("sh", "test \"${f:=data}\" = data")?;
+    assert_eq!(tree["op"], "simple", "test assign-default operand");
+    assert_eq!(
+        tree["args"][0],
+        assign_word("f", true, json!({"lit": "data"}))
+    );
+    // A write to a loop variable, `IFS`, a special variable or an
+    // arithmetic name stays opaque through the assign-default gate,
+    // and a replacement that is not a single operand stays opaque
+    // through the operand gate.
+    for code in [
+        "for x in ''; do case \"${x:=/../secret}\" in a) echo a ;; esac; cat \"sub$x\"; done",
+        "case \"${PATH:=/x}\" in a) cat a ;; esac",
+        "case \"${IFS:=x}\" in a) cat a ;; esac",
+        "((x = 1)); case \"${x:=2}\" in a) cat a ;; esac",
+        "case \"${f:=a b}\" in a) cat a ;; esac",
+        "test ${f:=a b} = data",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
