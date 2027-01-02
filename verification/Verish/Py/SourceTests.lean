@@ -40,6 +40,19 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "import os\nos.remove(os.path.join('a', 'b'))" ["delete w/a/b"]
 #guard accepts "import os, sys\nsys.stdout.write(os.environ['TOKEN'])"
   ["flow __env__/TOKEN __stdout__"]
+-- `sys.stdin` reads the process input, which names no file: a
+-- `stdinRead` with the `__stdin__` taint, so the value flows to
+-- stdout or into a file write. A sized read, a bare stream, a read
+-- on another stream and a read through a bound name stay refused.
+#guard accepts "import sys\nprint(sys.stdin.read())" ["flow __stdin__ __stdout__"]
+#guard accepts "import sys\nprint(sys.stdin.readline())" ["flow __stdin__ __stdout__"]
+#guard accepts "import sys\nprint(len(sys.stdin.readlines()))" ["flow __stdin__ __stdout__"]
+#guard accepts "from pathlib import Path\nimport sys\nd = sys.stdin.read()\nPath('o').write_text(d)"
+  ["write w/o", "flow __stdin__ w/o"]
+#guard rejects "import sys\nprint(sys.stdin.read(10))"
+#guard rejects "import sys\nprint(sys.stdin)"
+#guard rejects "import sys\nprint(sys.stdout.read())"
+#guard rejects "import sys\ns = sys.stdin\nprint(s.read())"
 
 -- Statements after a `with` block are still checked.
 -- `input` prints its prompt.
