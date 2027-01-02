@@ -3227,6 +3227,8 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
         "unalias ll la",
         "history",
         "times",
+        "kill -l",
+        "kill -L",
         "history 5",
         "history -p echo hi",
         "history -p 'echo $HOME'",
@@ -3250,11 +3252,19 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
     // Mutating forms, history-file forms, editor forms and dynamic
-    // words stay opaque.
+    // words stay opaque. `kill` forms that send a signal, name one
+    // signal for lookup, or use a dynamic word stay opaque too.
     for code in [
         "times 1",
         "times -p",
         "times $x",
+        "kill",
+        "kill 1",
+        "kill -9 1",
+        "kill -s TERM 1",
+        "kill -l 9",
+        "kill -l -L",
+        "kill $x",
         "caller -1",
         "caller x",
         "caller 1 2",

@@ -450,7 +450,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend" | "umask" | "ulimit"
   | "dirs"
   | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" | "trap"
-  | "alias" | "unalias" | "history" | "times" | "getopts" => []
+  | "alias" | "unalias" | "history" | "times" | "getopts" | "kill" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -989,6 +989,14 @@ def timesOk : List String → Bool
   | [] => true
   | _ => false
 
+/-- A `kill` listing: `-l` or `-L` alone prints the fixed signal
+name/number table. Every other form sends a signal to a process
+or job, so it stays refused, as does `-l` with a signal operand,
+which names one signal for lookup. -/
+def killOk : List String → Bool
+  | ["-l"] | ["-L"] => true
+  | _ => false
+
 /-- A `getopts` shape: `getopts OPTSTRING NAME` or
 `getopts -n PROG OPTSTRING NAME`. The optstring is a nonempty
 string of option letters and digits with `:` and `?` markers
@@ -1180,6 +1188,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "alias" => aliasOk args
   | "getopts" => getoptsOk args
   | "times" => timesOk args
+  | "kill" => killOk args
   | "unalias" => unaliasOk args
   | "history" => historyOk args
   | "shift" => shiftOk args
@@ -1303,7 +1312,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
   | "fg" | "bg" | "suspend" | "umask" | "ulimit" | "dirs"
   | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" | "trap"
-  | "alias" | "unalias" | "history" | "times" | "getopts" => true
+  | "alias" | "unalias" | "history" | "times" | "getopts" | "kill" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -2284,6 +2293,30 @@ theorem cmdEvents_times_argument :
 theorem cmdEvents_times_flag :
     cmdEvents ["w"] "times" ["-p"] = none := by
   simp [cmdEvents, toolOptionsOk, timesOk]
+
+theorem cmdEvents_kill_l :
+    cmdEvents ["w"] "kill" ["-l"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, killOk]
+
+theorem cmdEvents_kill_L :
+    cmdEvents ["w"] "kill" ["-L"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, killOk]
+
+theorem cmdEvents_kill_l_signal :
+    cmdEvents ["w"] "kill" ["-l", "9"] = none := by
+  simp [cmdEvents, toolOptionsOk, killOk]
+
+theorem cmdEvents_kill_pid :
+    cmdEvents ["w"] "kill" ["1"] = none := by
+  simp [cmdEvents, toolOptionsOk, killOk]
+
+theorem cmdEvents_kill_signal :
+    cmdEvents ["w"] "kill" ["-9", "1"] = none := by
+  simp [cmdEvents, toolOptionsOk, killOk]
+
+theorem cmdEvents_kill_no_args :
+    cmdEvents ["w"] "kill" [] = none := by
+  simp [cmdEvents, toolOptionsOk, killOk]
 
 theorem cmdEvents_alias_two_names :
     cmdEvents ["w"] "alias" ["ll", "la"] = none := by
