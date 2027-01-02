@@ -2123,6 +2123,26 @@ impl Parser {
         self.command()
     }
 
+    /// An assign-default writes its target when the value is unset
+    /// (or empty under `:`). The checker tracks no bindings, so a
+    /// write to a loop variable, `IFS`, a special variable or a name
+    /// the program's arithmetic reads would let a later word decide
+    /// from a value the tree does not keep, exactly as for an
+    /// assignment prefix.
+    fn check_assign_defaults<'a>(&self, words: impl Iterator<Item = &'a Word>) -> Result<()> {
+        for target in words.flat_map(assign_targets) {
+            ensure!(
+                !self.loop_names.contains(&target),
+                "assign-default of a loop variable or IFS"
+            );
+            ensure!(
+                !special_variable(&target) && !arith_names(&self.arith).any(|n| n == target),
+                "assign-default of a variable that arithmetic, Bash or a tool uses"
+            );
+        }
+        Ok(())
+    }
+
     /// Run the `specs::inspect` gate on every simple command of an
     /// expanded tree. Parsing defers it because a call's arguments
     /// can turn a body word into a literal (or not), and a call's
@@ -2139,30 +2159,12 @@ impl Parser {
                 env_assigns,
                 embedded_py: _,
             } => {
-                // An assign-default writes its target when the
-                // value is unset (or empty under `:`). The
-                // checker tracks no bindings, so a write to a
-                // loop variable, `IFS`, a special variable or a
-                // name the program's arithmetic reads would let a
-                // later word decide from a value the tree does
-                // not keep, exactly as for an assignment prefix.
-                for word in std::iter::once(&cmd)
-                    .chain(args.iter())
-                    .chain(redirects.iter().map(|r| &r.target))
-                    .chain(env_assigns.iter().map(|(_, v)| v))
-                {
-                    for target in assign_targets(word) {
-                        ensure!(
-                            !self.loop_names.iter().any(|n| n == &target),
-                            "assign-default of a loop variable or IFS"
-                        );
-                        ensure!(
-                            !special_variable(&target)
-                                && !arith_names(&self.arith).any(|n| n == target),
-                            "assign-default of a variable that arithmetic, Bash or a tool uses"
-                        );
-                    }
-                }
+                self.check_assign_defaults(
+                    std::iter::once(&cmd)
+                        .chain(args.iter())
+                        .chain(redirects.iter().map(|r| &r.target))
+                        .chain(env_assigns.iter().map(|(_, v)| v)),
+                )?;
                 // `python3 -` reads its program from stdin, so a
                 // heredoc on the command is the program: parse its
                 // body with the Python frontend, exactly as a
@@ -2333,6 +2335,11 @@ impl Parser {
                 right: Box::new(self.validate(*right)?),
             }),
             Sh::ForIn { var, items, body } => {
+                // The list is expanded before the loop binds its
+                // variable, so an assign-default there writes first
+                // and a later word decides from a value the tree
+                // does not keep.
+                self.check_assign_defaults(items.iter())?;
                 // Each command stores its last argument in `_`. An empty
                 // name leaves every use of it unbound.
                 let var = if var == "_" { String::new() } else { var };
