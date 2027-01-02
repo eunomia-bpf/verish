@@ -100,6 +100,26 @@ def stringValueArity : String → Option (Nat × Nat)
   | "expandtabs" => some (0, 1)
   | _ => none
 
+/-- The accepted argument-count range of a pure `os.path` value
+function, or `none` for any other name. Every form lowers through
+the one generic `callPure` rule over every argument, exactly as a
+value-only builtin does; the name and the range are the only
+per-name facts, so a count outside the range or a keyword stays
+refused. -/
+def pathValueArity : String → Option (Nat × Nat)
+  | "basename" | "dirname" | "normpath" | "splitext" => some (1, 1)
+  | "relpath" | "commonpath" => some (1, 1000000)
+  | _ => none
+
+/-- Whether a call on the `os.path` module matches `pathValueArity`,
+for the `.seq` argument field of a call node. -/
+def pathValueAritySeq : String → Ast → Bool
+  | meth, .seq args =>
+    match pathValueArity meth with
+    | some (lo, hi) => lo ≤ args.length ∧ args.length ≤ hi
+    | none => false
+  | _, _ => false
+
 /-- Whether a call matches `stringValueArity`, for the `.seq`
 argument field of a call node. -/
 def stringValueAritySeq : String → Ast → Bool
@@ -882,19 +902,38 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         match classArgs with
         | some v => some v
         | none =>
-          if (["keys", "values", "items"].contains meth && args.isEmpty ||
-              meth == "get" && (args.length == 1 || args.length == 2)) &&
-              !isAttribute recv then
-            match expr Γ n recv with
-            | some v => match v with
-              | .var _ | .callPure _ | .pathRead _ =>
-                  (args.mapM (expr Γ n)).map fun as => .callPure (v :: as)
-              | _ => none
-            | none => none
-          else if (assemblyList meth args || stringValueAritySeq meth (.seq args))
-              && !isAttribute recv then
-            (expr Γ n recv).bind fun v => (args.mapM (expr Γ n)).map fun as => .callPure (v :: as)
-          else none
+          -- Pure `os.path` value functions touch no file, unlike
+          -- the metadata gates above: every argument decides
+          -- through the one generic `callPure` rule, exactly as
+          -- in the Rust frontend. The `osMod` binding check keeps
+          -- a rebound `os` refused, and a count outside the table
+          -- or a keyword stays refused.
+          let pathArgs : Option PyExpr :=
+            match recv with
+            | .node .Attribute (.node .Name (.ident m :: _) _ :: .ident p :: _) _ =>
+              match Γ.lookup (text m), text p with
+              | some .osMod, "path" =>
+                if pathValueAritySeq meth (.seq args) then
+                  (args.mapM (expr Γ n)).map .callPure
+                else none
+              | _, _ => none
+            | _ => none
+          match pathArgs with
+          | some v => some v
+          | none =>
+            if (["keys", "values", "items"].contains meth && args.isEmpty ||
+                meth == "get" && (args.length == 1 || args.length == 2)) &&
+                !isAttribute recv then
+              match expr Γ n recv with
+              | some v => match v with
+                | .var _ | .callPure _ | .pathRead _ =>
+                    (args.mapM (expr Γ n)).map fun as => .callPure (v :: as)
+                | _ => none
+              | none => none
+            else if (assemblyList meth args || stringValueAritySeq meth (.seq args))
+                && !isAttribute recv then
+              (expr Γ n recv).bind fun v => (args.mapM (expr Γ n)).map fun as => .callPure (v :: as)
+            else none
     | _ => none
 end
 
@@ -1089,6 +1128,10 @@ def pureTest : Nat → Ast → Bool
       (match recv with
        | .node .Name (.ident cls :: _) _ =>
          classValueAritySeq (text cls) (text meth) args
+       | .node .Attribute (.node .Name (.ident _ :: _) _ :: .ident p :: _) _ =>
+         -- As for a class constructor, the binding check happens in
+         -- `expr`; this gate only fixes the shape.
+         text p == "path" && pathValueAritySeq (text meth) args
        | _ => false) ||
       ((["keys", "values", "items"].contains (text meth) && assemblySeqLen args == 0 ||
         text meth == "get" && (assemblySeqLen args == 1 || assemblySeqLen args == 2)) &&

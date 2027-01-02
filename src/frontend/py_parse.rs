@@ -259,6 +259,20 @@ const IMMUTABLE_RESULT_METHODS: &[&str] = &[
 /// outside the range or a keyword stays opaque. A `dict.fromkeys`
 /// call builds a mapping from its iterable, so a value is only the
 /// second argument.
+/// The accepted argument-count range of a pure `os.path` value
+/// function, or `None` for any other name. Every form lowers through
+/// the one generic `call_pure` rule over every argument, exactly as
+/// a value-only builtin does; the name and the range are the only
+/// per-name facts, so a count outside the range or a keyword stays
+/// opaque.
+fn path_value_arity(method: &str) -> Option<(usize, usize)> {
+    Some(match method {
+        "basename" | "dirname" | "normpath" | "splitext" => (1, 1),
+        "relpath" | "commonpath" => (1, usize::MAX),
+        _ => return None,
+    })
+}
+
 fn class_value_arity(class: &str, method: &str) -> Option<(usize, usize)> {
     Some(match (class, method) {
         ("bytes", "fromhex") => (1, 1),
@@ -3681,6 +3695,28 @@ fn method(
     {
         return Ok(Value::JoinPath {
             parts: args
+                .iter()
+                .map(|a| value(bindings, a))
+                .collect::<Result<Vec<_>>>()?,
+        });
+    }
+    // Pure `os.path` value functions touch no file: `basename`,
+    // `dirname`, `normpath` and `splitext` take exactly one path
+    // argument, and `relpath` and `commonpath` take at least one.
+    // Every argument decides through the one generic `call_pure`
+    // rule, exactly as a value-only builtin does, so a read in any
+    // argument reaches the checker. Unlike the metadata gates above,
+    // the argument is any value, not a literal path: the result
+    // names no file. A keyword, a count outside the table, or a
+    // receiver that is not the `os.path` module stays opaque.
+    if keywords.is_empty()
+        && let Expr::Attribute(module) = attr.value.as_ref()
+        && module.attr.as_str() == "path"
+        && name(&module.value)? == "os"
+        && path_value_arity(method).is_some_and(|(lo, hi)| (lo..=hi).contains(&args.len()))
+    {
+        return Ok(Value::CallPure {
+            args: args
                 .iter()
                 .map(|a| value(bindings, a))
                 .collect::<Result<Vec<_>>>()?,

@@ -1892,7 +1892,6 @@ fn set_algebra_and_value_copies_decide_through_the_generic_rule() -> Result<()> 
             "{source}"
         );
     }
-    // A missing operand, a keyword and an attribute receiver stay opaque.
     for source in [
         "print(set().union())",
         "print(set().union({1}, other={2}))",
@@ -4862,6 +4861,92 @@ fn python_search_split_and_codec_methods_decide_through_call_pure() -> Result<()
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
         assert_eq!(tree["stmts"].get(1), None, "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn python_os_path_value_functions_decide_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let read = json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": "data"}});
+    let read_b = json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": "b"}});
+    let lit = |v: &str| json!({"e": "lit_str", "v": v});
+    // A pure `os.path` value function touches no file: every argument
+    // decides through the one generic `call_pure` rule, so a read in
+    // any argument reaches the checker, unlike the metadata gates
+    // that read the path they name. The shell-embedded form lowers
+    // identically.
+    let cases: &[(&str, Value)] = &[
+        (
+            r#"import os; print(os.path.basename(open("data").read()))"#,
+            json!({"e": "call_pure", "args": [read.clone()]}),
+        ),
+        (
+            r#"import os; print(os.path.dirname(open("data").read()))"#,
+            json!({"e": "call_pure", "args": [read.clone()]}),
+        ),
+        (
+            r#"import os; print(os.path.normpath(open("data").read()))"#,
+            json!({"e": "call_pure", "args": [read.clone()]}),
+        ),
+        (
+            r#"import os; print(os.path.splitext(open("data").read()))"#,
+            json!({"e": "call_pure", "args": [read.clone()]}),
+        ),
+        (
+            r#"import os; print(os.path.basename("a/b.txt"))"#,
+            json!({"e": "call_pure", "args": [lit("a/b.txt")]}),
+        ),
+        (
+            r#"import os; print(os.path.relpath(open("a").read(), open("b").read()))"#,
+            json!({"e": "call_pure", "args": [json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": "a"}}), read_b.clone()]}),
+        ),
+        (
+            r#"import os; print(os.path.relpath(open("data").read()))"#,
+            json!({"e": "call_pure", "args": [read.clone()]}),
+        ),
+        (
+            r#"import os; print(os.path.commonpath(open("a").read().splitlines()))"#,
+            json!({"e": "call_pure", "args": [json!({"e": "call_pure", "args": [json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": "a"}})]})]}),
+        ),
+    ];
+    for (code, expected) in cases {
+        let tree = f.ast("py", code)?;
+        assert_eq!(
+            tree["stmts"][1]["expr"],
+            json!({"e": "stdout", "val": expected}),
+            "{code}"
+        );
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            tree,
+            "{code}"
+        );
+    }
+    // A pure call in a guard stays decidable, but a read through one
+    // in a guard, a wrong arity, a keyword, a non-`os` or non-`path`
+    // receiver, or a rebound `os` stays opaque.
+    let tree = f.ast("py", "import os\nif os.path.basename('a/b'):\n    print(1)")?;
+    assert_eq!(tree["stmts"][1]["op"], "if");
+    for code in [
+        "import os\nif os.path.basename(open('data').read()):\n    print(1)",
+        "import os\nfor line in os.path.commonpath(open('data').read().splitlines()):\n    print(line)",
+        "import os\nprint(os.path.basename())",
+        "import os\nprint(os.path.basename('a', 'b'))",
+        "import os\nprint(os.path.relpath())",
+        "import os\nprint(os.path.commonpath())",
+        "import os\nprint(os.path.basename(path='a'))",
+        "import os\nprint(os.path.dirname('a', start='b'))",
+        "import os\nprint(os.path.commonpath('a', start='b'))",
+        "import os\nprint(other.path.basename('a'))",
+        "import os\nprint(os.other.basename('a'))",
+        "import os\nprint(os.path.split('a'))",
+        "import os\nprint(os.path.getsize('a', 'b'))",
+        "os = 1\nprint(os.path.basename('a'))",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+        assert!(tree["stmts"].get(1).is_none(), "{code}");
     }
     Ok(())
 }

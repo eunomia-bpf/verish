@@ -186,6 +186,37 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "print(open('a.txt').read().split(sep=','))"
 #guard rejects "print(open('a.txt').read().splitlines(keepends=True))"
 #guard rejects "print(os.path.split('x'))"
+-- Pure `os.path` value functions touch no file: every argument
+-- decides through the generic `callPure` rule, exactly as a
+-- value-only builtin does. A wrong arity, a keyword, a non-`os`
+-- receiver or a read in a guard stays refused.
+#guard accepts "import os\nprint(os.path.basename(open('a.txt').read()))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "import os\nprint(os.path.dirname(open('a.txt').read()))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "import os\nprint(os.path.normpath(open('a.txt').read()))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "import os\nprint(os.path.splitext(open('a.txt').read()))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "import os\nprint(os.path.basename('a/b.txt'))" []
+#guard accepts "import os\nprint(os.path.relpath(open('a').read(), open('b').read()))"
+  ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "import os\nprint(os.path.relpath(open('a.txt').read()))"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "import os\nprint(os.path.commonpath(open('a').read().splitlines()))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "import os\nif os.path.basename('a/b'):\n    pass" []
+#guard rejects "import os\nif os.path.basename(open('a.txt').read()):\n    pass"
+#guard rejects "import os\nprint(os.path.basename())"
+#guard rejects "import os\nprint(os.path.basename('a', 'b'))"
+#guard rejects "import os\nprint(os.path.relpath())"
+#guard rejects "import os\nprint(os.path.commonpath())"
+#guard rejects "import os\nprint(os.path.basename(path='a'))"
+#guard rejects "import os\nprint(os.path.dirname('a', start='b'))"
+#guard rejects "import os\nprint(os.path.commonpath('a', start='b'))"
+#guard rejects "import os\nprint(other.path.basename('a'))"
+#guard rejects "import os\nprint(os.other.basename('a'))"
+#guard rejects "import os\nprint(os.path.split('a'))"
 -- Value-only class constructors on a bare type name carry no effect
 -- of their own: every argument decides through the generic
 -- `callPure` rule, exactly as a value-only builtin does. A wrong

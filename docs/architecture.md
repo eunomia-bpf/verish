@@ -772,7 +772,11 @@ resolution and metadata detail are not modeled.
 a split count or a keepends flag decides through the generic
 `call_pure` rule, as for the other string methods. The value-only
 class constructors `bytes.fromhex`, `str.maketrans` and
-`dict.fromkeys` on a bare type name decide the same way. A subscript
+`dict.fromkeys` on a bare type name decide the same way. Pure
+`os.path` value functions (`basename`, `dirname`, `normpath` and
+`splitext` with one argument, `relpath` and `commonpath` with at
+least one) touch no file and decide every argument through the same
+rule, unlike the metadata gates that read the path they name. A subscript
 other than a slice only selects a value, so the container and the key
 are decided through the generic
 `call_pure` rule and a read in either reaches the checker. A text
