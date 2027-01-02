@@ -772,7 +772,22 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "print(divmod(open('a').read()))"
 #guard rejects "print(divmod(open('a').read(), 2, 7))"
 #guard rejects "print(round(open('a').read(), 2, 3))"
-#guard rejects "print(pow(open('a').read(), 2, mod=3))"
+#guard accepts "print(pow(open('a').read(), 2, mod=3))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(pow(open('a').read(), 2, mod=open('b').read()))" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard rejects "print(pow(open('a').read(), mod=3))"
+#guard rejects "print(pow(open('a').read(), 2, 3, mod=4))"
+#guard accepts "print(min(open('a').read(), default=0))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "print(max(open('a').read(), default=open('b').read()))" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard rejects "print(min(open('a').read(), open('b').read(), default=0))"
+#guard rejects "print(min(default=0))"
+#guard rejects "print(min(rows, default=0, key=len))"
+#guard rejects "print(next(iter(rows), default=0))"
+#guard accepts "print(3.5)" []
+#guard accepts "print(-2.5)" []
+#guard accepts "print(1.5j)" []
+#guard accepts "x = 2.5\nprint(x)" []
+#guard accepts "print(round(2.675, 2))" []
+#guard accepts "print(round(open('a').read(), ndigits=2))" ["read w/a", "flow w/a __stdout__"]
 -- Keyword-only value arguments decide through the one generic
 -- `callPure` rule alongside the positional arguments, so a read
 -- in either reaches the checker. Only the listed keyword of each

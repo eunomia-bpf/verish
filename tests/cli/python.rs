@@ -136,6 +136,91 @@ fn python_keyword_only_values_decide_through_call_pure() -> Result<()> {
 }
 
 #[test]
+fn python_float_complex_literals_and_keyword_defaults_decide_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let rows = json!({"e":"var","name":"rows"});
+    let lit_other = json!({"e":"lit_other"});
+    // A float or complex constant is fixed by the source, so it
+    // lowers to `lit_other` like an int, bool or None; reads in
+    // the surrounding call still reach the checker.
+    for (code, expected) in [
+        ("print(3.5)", lit_other.clone()),
+        (
+            "print(-2.5)",
+            json!({"e":"call_pure","args":[lit_other.clone()]}),
+        ),
+        ("print(1.5j)", lit_other.clone()),
+        (
+            "print(round(2.675, 2))",
+            json!({"e":"call_pure","args":[lit_other.clone(), lit_other.clone()]}),
+        ),
+        (
+            "print(2 + 3j)",
+            json!({"e":"binop","left":lit_other.clone(),"right":lit_other.clone()}),
+        ),
+        (
+            "print(3.5 + 1)",
+            json!({"e":"binop","left":lit_other.clone(),"right":lit_other.clone()}),
+        ),
+        (
+            "print(round(open(\"data\").read(), ndigits=2))",
+            json!({"e":"call_pure","args":[file.clone(), lit_other.clone()]}),
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["expr"]["val"], expected, "{code}");
+    }
+    let tree = f.ast("py", "x = 2.5")?;
+    assert_eq!(tree["stmts"][0]["expr"], lit_other);
+    // `pow` names `mod` and `min`/`max` name `default` over one
+    // positional iterable; every value decides through `call_pure`.
+    for (code, expected) in [
+        (
+            "print(pow(2, 3, mod=5))",
+            json!({"e":"call_pure","args":[lit_other.clone(), lit_other.clone(), lit_other.clone()]}),
+        ),
+        (
+            "print(pow(int(open(\"data\").read()), 2, mod=open(\"m\").read()))",
+            json!({"e":"call_pure","args":[
+                {"e":"call_pure","args":[file.clone()]},
+                lit_other.clone(),
+                {"e":"open","mode":"r","path":{"e":"lit_str","v":"m"}}
+            ]}),
+        ),
+        (
+            "print(min(rows, default=0))",
+            json!({"e":"call_pure","args":[rows.clone(), lit_other.clone()]}),
+        ),
+        (
+            "print(max(rows, default=open(\"data\").read()))",
+            json!({"e":"call_pure","args":[rows.clone(), file.clone()]}),
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["expr"]["val"], expected, "{code}");
+    }
+    // Refusals: `mod` without two positionals or with a third
+    // positional, `default` over multiple positionals, `default`
+    // on another builtin, and a `**` unpacking.
+    for code in [
+        "print(pow(2, mod=5))",
+        "print(pow(2, 3, 5, mod=6))",
+        "print(pow(2, 3, mod=5, base=2))",
+        "print(min(1, 2, default=0))",
+        "print(max(default=0))",
+        "print(min(rows, default=0, key=len))",
+        "print(sum(rows, default=0))",
+        "print(next(iter(rows), default=0))",
+        "print(pow(2, 3, **opts))",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn python_data_reductions_keep_keyed_inputs() -> Result<()> {
     let f = Fixture::new()?;
     for op in ["min", "max", "sorted"] {
@@ -2545,7 +2630,6 @@ fn unsupported_file_report_operands_reject_the_whole_program() -> Result<()> {
     let f = Fixture::new()?;
     for expr in [
         r#"open("a","rb").read() == open("b","rb").read(1)"#,
-        r#"open("a","rb").read() == open("b","rb").read() == 1.5"#,
         r#"open("a","rb").read() == other()"#,
         r#"set(open("a")) - set(open("b","w"))"#,
         r#"set(open("a")) - set(open("b").read())"#,
@@ -4241,7 +4325,6 @@ fn python_multi_argument_value_only_builtins_decide_every_argument() -> Result<(
         r#"print(divmod(open("a").read()))"#,
         r#"print(divmod(open("a").read(), 2, 7))"#,
         r#"print(round(open("a").read(), 2, 3))"#,
-        r#"print(pow(open("a").read(), 2, mod=3))"#,
         r#"print(enumerate())"#,
         r#"print(enumerate(open("a").read(), 1, 2))"#,
         r#"print(reversed(open("a").read(), 1))"#,
@@ -4251,7 +4334,6 @@ fn python_multi_argument_value_only_builtins_decide_every_argument() -> Result<(
         r#"print(ascii(open("a").read(), 1))"#,
         r#"print(ascii(open("a").read(), encoding="utf-8"))"#,
         r#"ascii = 1"#,
-        r#"print(max(open("a").read(), default=1))"#,
         r#"pow = 1"#,
         r#"divmod = 1"#,
         r#"zip = 1"#,

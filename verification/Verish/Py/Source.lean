@@ -449,6 +449,12 @@ def kwValueNames : String → List String → Nat → Bool
   | "enumerate", ["start"], n => n ≥ 1
   | "zip", ["strict"], _ => true
   | "round", ["ndigits"], n => n ≥ 1
+  -- `pow` names its third argument `mod` only with exactly two
+  -- positionals, and `min`/`max` name a `default` only over one
+  -- positional iterable, as in CPython.
+  | "pow", ["mod"], 2 => true
+  | "min", ["default"], 1 => true
+  | "max", ["default"], 1 => true
   | "int", ["base"], 1 => true
   | "str", ["encoding"], 1 => true
   | "str", ["encoding", "errors"], 1 => true

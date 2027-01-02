@@ -30,9 +30,7 @@ OPAQUE = {
         "cat a=~user/f",
         "python3 --version",
         "python3 data",
-        "python3 -c 'print(1.5)'",
         "echo sample | python3 -c 'import csv as tables'",
-        "python3 -c 'print([1.5, 2])' > out/log",
     ],
     "py": [
         "print(",
@@ -44,7 +42,6 @@ OPAQUE = {
         "from pathlib import PurePath",
         "x, y = 1, 2",
         "x = y = 3",
-        "print(1.5)",
         "for item in range(start=2): print(item)",
         "p = 'data'\nfor p in 'd': print(open(p).read())",
     ],
