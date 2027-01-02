@@ -401,6 +401,13 @@ fn logout_ok(args: &[Word]) -> Result<()> {
     }
 }
 
+/// `times` takes no argument: it only prints process times, so
+/// every argument stays opaque.
+fn times_ok(args: &[Word]) -> Result<()> {
+    ensure!(args.is_empty(), "unsupported times arguments");
+    Ok(())
+}
+
 /// Literal report-only `alias` arguments, mirroring the checker's
 /// `aliasOk`: no argument, `-p`, or one nonempty nonflag name with
 /// no `=`. A `name=value` word defines an alias, so it and any
@@ -584,6 +591,14 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         }
         "logout" => {
             logout_ok(args)?;
+            return Ok(None);
+        }
+        // `times` only prints the current shell's and its children's
+        // process times and takes no argument: it opens no file and
+        // changes no state the model tracks. Any argument stays
+        // opaque. It is analysis-only and has no native lowering.
+        "times" => {
+            times_ok(args)?;
             return Ok(None);
         }
         // `alias` (no argument, `-p` or one name) and `history`

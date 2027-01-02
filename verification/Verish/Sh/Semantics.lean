@@ -413,10 +413,9 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   match cmd with
   | "echo" | "printf" | "true" | "false" | "pwd" | ":" | "set" | "unset" | "read"
   | "mapfile" | "readarray" | "export" | "declare" | "local" | "readonly" | "typeset"
-  | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend" | "umask" | "ulimit"
-  | "dirs"
+  | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend" | "umask" | "ulimit" | "dirs"
   | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" | "trap"
-  | "alias" | "history" => []
+  | "alias" | "history" | "times" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -920,6 +919,13 @@ def logoutOk : List String → Bool
   | [a] => isDigitsStr a
   | _ => false
 
+/-- A `times` report: no argument. It only prints the current
+shell's and its children's process times; any argument stays
+refused. -/
+def timesOk : List String → Bool
+  | [] => true
+  | _ => false
+
 /-- An `alias` report: no argument, `-p` (list every alias), or
 one name without `=` (print that one alias). A `name=value` word
 defines an alias, and any other flag-like word or extra operand
@@ -1079,6 +1085,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "fc" => fcOk args
   | "logout" => logoutOk args
   | "alias" => aliasOk args
+  | "times" => timesOk args
   | "history" => historyOk args
   | "shift" => shiftOk args
   | "type" => typeArgsOk args
@@ -1201,7 +1208,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
   | "fg" | "bg" | "suspend" | "umask" | "ulimit" | "dirs"
   | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" | "trap"
-  | "alias" | "history" => true
+  | "alias" | "history" | "times" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -2005,6 +2012,19 @@ theorem cmdEvents_dirs_plus_index :
 theorem cmdEvents_dirs_unknown_flag :
     cmdEvents ["w"] "dirs" ["-x"] = none := by
   simp [cmdEvents, toolOptionsOk, dirsOk]
+
+theorem cmdEvents_times :
+    cmdEvents ["w"] "times" [] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, timesOk]
+
+theorem cmdEvents_times_argument :
+    cmdEvents ["w"] "times" ["1"] = none := by
+  simp [cmdEvents, toolOptionsOk, timesOk]
+
+theorem cmdEvents_times_flag :
+    cmdEvents ["w"] "times" ["-p"] = none := by
+  simp [cmdEvents, toolOptionsOk, timesOk]
+
 theorem cmdEvents_shopt_o :
     cmdEvents ["w"] "shopt" ["-o"] = some [] := by
   simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, shoptOk]

@@ -48,7 +48,9 @@ with zero, one or two decimal line numbers), `logout` (no
 argument or one decimal status), `alias` (no argument, `-p` or
 one name without `=`) and `history` (no argument, one decimal
 count or `-p` with words) likewise only report shell state and
-open no file; the mutating forms stay opaque.
+open no file; the mutating forms stay opaque. `times` with no
+argument only prints the current shell's and its children's
+process times and opens no file either.
 `dirs` with no argument lists the directory stack, and `-v`
 (numbered) and `-l` (long form), in any cluster such as `-vl`,
 only change how it is printed: it opens no file and changes
