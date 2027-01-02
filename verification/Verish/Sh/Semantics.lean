@@ -928,15 +928,22 @@ def isName (s : String) : Bool :=
   | c :: cs => (c.isAlpha || c == '_') && cs.all fun c => c.isAlpha || c.isDigit || c == '_'
   | [] => false
 
-/-- `read` option shape: `-r` and `-s` take no value, and the
-remaining words are plain identifiers. A value-taking flag (`-a`,
-`-d`, `-e`, `-n`, `-N`, `-p`, `-t`, `-u`) or an unknown flag stays
-refused: those name state the model does not track. `read` binds
-variables from stdin only, so it reports no events of its own. -/
+/-- `read` option shape: `-r` and `-s` take no value, and `-p` and
+`-t` take one value each, and the remaining words are plain
+identifiers. The `-p` value is a prompt written to stderr only
+when stdin is a terminal and the `-t` value only bounds how long
+the builtin waits on stdin: neither names a file, so the
+remaining names still bind variables from stdin only and the
+builtin reports no events of its own. A missing value, a
+value-taking flag that names state the model does not track
+(`-a`, `-d`, `-e`, `-n`, `-N`, `-u`) or an unknown flag stays
+refused. -/
 def readOk : List String → Bool
   | [] => false
   | "-r" :: rest => !rest.isEmpty && readOk rest
   | "-s" :: rest => !rest.isEmpty && readOk rest
+  | "-p" :: _ :: rest => !rest.isEmpty && readOk rest
+  | "-t" :: _ :: rest => !rest.isEmpty && readOk rest
   | a :: rest =>
     if a.startsWith "-" then false
     else isName a && (rest.isEmpty || readOk rest)
@@ -2186,12 +2193,20 @@ theorem cmdEvents_read_two_names :
     cmdEvents ["w"] "read" ["-s", "-r", "x", "y_1"] = some [] := by
   simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, readOk, isName, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
 
-theorem cmdEvents_read_value_flag :
-    cmdEvents ["w"] "read" ["-p", "prompt", "x"] = none := by
+theorem cmdEvents_read_prompt_no_events :
+    cmdEvents ["w"] "read" ["-p", "prompt", "x"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, readOk, isName, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
+
+theorem cmdEvents_read_timeout_no_events :
+    cmdEvents ["w"] "read" ["-t", "5", "x"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, readOk, isName, procSubstReads, procSubstWrites, isProcSubstArg, procSubstSentinel]
+
+theorem cmdEvents_read_prompt_missing_value :
+    cmdEvents ["w"] "read" ["-p"] = none := by
   simp [cmdEvents, toolOptionsOk, readOk]
 
-theorem cmdEvents_read_timeout_flag :
-    cmdEvents ["w"] "read" ["-t", "5", "x"] = none := by
+theorem cmdEvents_read_timeout_missing_value :
+    cmdEvents ["w"] "read" ["-t"] = none := by
   simp [cmdEvents, toolOptionsOk, readOk]
 
 theorem cmdEvents_read_array_flag :
