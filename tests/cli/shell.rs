@@ -4201,6 +4201,18 @@ fn changes_of_special_variables_stay_opaque() -> Result<()> {
         "export MAGIC=data; file data",
         "RIPGREP_CONFIG_PATH=data rg a data",
         "export RIPGREP_CONFIG_PATH=data; rg a data",
+        // These select the certificate database a TLS client
+        // trusts, as `SSL_CERT_FILE` and `CURL_CA_BUNDLE` do.
+        "NSS_CONFIG_DIR=/x curl https://x",
+        "NSS_CERT_DB_DIR=/x curl https://x",
+        "NSS_CERT_DB_NAME=/x curl https://x",
+        "NSS_DB_CLASS=/x curl https://x",
+        "NSSDIR=/x curl https://x",
+        "export NSS_CONFIG_DIR=/x; curl https://x",
+        "unset NSS_CONFIG_DIR; curl https://x",
+        "for NSS_CONFIG_DIR in /x; do curl https://x; done",
+        "read NSS_CONFIG_DIR; curl https://x",
+        "((NSS_CONFIG_DIR = 1)); curl https://x",
         // These pass flags to a runtime, which can preload a file.
         "NODE_OPTIONS=--require=./x node -e '1'",
         "export NODE_OPTIONS=--require=./x; node -e '1'",
@@ -4318,6 +4330,8 @@ fn changes_of_special_variables_stay_opaque() -> Result<()> {
         "DISPLAYS=1 cat data",
         "CC1=1 cat data",
         "CFLAGSX=1 cat data",
+        "NSS=1 cat data",
+        "NSSDIR2=1 cat data",
         "PS1x=1 cat data",
         "VIRTUAL_ENVS=1 cat data",
         "x=5; ((x++))",
