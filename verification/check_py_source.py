@@ -20,6 +20,8 @@ PROGRAMS = [
     "with open('a') as f:\n    pass\nopen('b', 'a').write('x')",
     "import os\nos.remove(os.path.join('d', 'f'))",
     "import pathlib\nfrom pathlib import Path as P\nP('a').unlink()",
+    "from os import remove, path\nremove(path.join('d', 'f'))",
+    "from os import path\nprint(open(path.join('d', 'f')).read())",
 ]
 
 TRACER = """

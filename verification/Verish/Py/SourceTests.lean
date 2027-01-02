@@ -78,6 +78,36 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "import sys\nprint(sys.stdout.read())"
 #guard rejects "import sys\ns = sys.stdin\nprint(s.read())"
 
+-- A `from` import binds the modeled function, class or submodule
+-- to the same lowering as the qualified form, under the imported
+-- name or an alias. A rebound name, a module used as a value, a
+-- wrong arity, or a name the module does not model stays refused.
+#guard accepts "from os import getenv\nprint(getenv('TOKEN'))" ["flow __env__/TOKEN __stdout__"]
+#guard accepts "from os import getenv as ge\nprint(ge('TOKEN'))" ["flow __env__/TOKEN __stdout__"]
+#guard accepts "from os import path\nprint(path.join('a', 'b'))" []
+#guard accepts "from os import path\nprint(path.basename(open('a').read()))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "from os import path\nprint(path.getsize('a'))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "from os import remove\nremove('a')" ["delete w/a"]
+#guard accepts "from pathlib import Path as P\nprint(P('a').read_text())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "from pathlib import Path\nprint(Path('a').read_text())" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "from json import loads\nprint(loads(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "from re import findall\nprint(findall('a', open('a').read()))"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "from json import dumps\nprint(dumps(open('a').read()))" ["read w/a", "flow w/a __stdout__"]
+#guard accepts "from ast import walk\nprint(walk('x'))" []
+#guard rejects "from json import dump\ndump({}, open('a', 'w'))"
+#guard rejects "from statistics import quantiles\nprint(quantiles([1, 2], n=2))"
+#guard rejects "from statistics import quantiles\nprint(quantiles(open('a').read(), n=2))"
+#guard rejects "from os import getenv; getenv = 1; print(getenv('X'))"
+#guard rejects "from os import path\nprint(path)"
+#guard rejects "from os import path\nprint(path.join())"
+#guard rejects "from os import path\nprint(path.basename('a', 'b'))"
+#guard rejects "from json import loads\nprint(loads())"
+#guard rejects "from os import getcwd\nprint(getcwd())"
+#guard rejects "from os import environ\nprint(environ['X'])"
+#guard rejects "from collections import Counter\nprint(Counter([1]))"
+
 -- Statements after a `with` block are still checked.
 -- `input` prints its prompt.
 #guard accepts "x = open('a').read()\ny = input(x)" ["read w/a", "flow w/a __stdout__"]
@@ -110,9 +140,13 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard rejects "x = open('a').read()\nif x:\n    for y in x:\n        pass\nprint(y)"
 #guard rejects "x = open('a').read()\nfor z in 'ab':\n    if z:\n        print(y)\n    for y in x:\n        pass"
 #guard accepts "x = open('a').read()\nfor y in x:\n    for z in y:\n        print(z)" ["read w/a", "flow w/a __stdout__"]
--- `os.replace` renames a file. It is not the string method.
-#guard rejects "import os\nos.replace('a', 'b')"
-#guard rejects "import os\nprint(os.replace('a', 'b'))"
+-- `os.replace` renames a file: the two literal paths as metadata
+-- reads, at statement level and in value position, as in the Rust
+-- frontend. A non-literal path stays refused.
+#guard accepts "import os\nos.replace('a', 'b')" ["read w/a", "read w/b"]
+#guard accepts "import os\nprint(os.replace('a', 'b'))" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
+#guard accepts "from os import replace\nreplace('a', 'b')" ["read w/a", "read w/b"]
+#guard rejects "import os\nos.replace(open('a').read(), 'b')"
 -- These read a handle without a method call, so a bare handle rejects.
 #guard rejects "with open('a') as f:\n    print(sorted(f))"
 #guard rejects "f = open('a')\nprint(sorted(f, key=lambda c: c))"

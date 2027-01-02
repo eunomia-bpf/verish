@@ -1165,7 +1165,8 @@ fn python_report_limits_reject_the_whole_script() -> Result<()> {
     let f = Fixture::new()?;
     for code in [
         "import tomllib as config",
-        "from re import findall",
+        "from re import other",
+        "from os import getcwd",
         "tomllib = data",
         "re = data",
         "sorted = data",
@@ -3361,6 +3362,120 @@ fn python_report_summaries_reject_other_receivers_bounds_and_streams() -> Result
             "opaque",
             "{stmt}"
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn python_from_imports_lower_as_their_qualified_forms() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = |path: &str| json!({"e": "open", "mode": "r", "path": {"e": "lit_str", "v": path}});
+    let read = json!({"e": "path_read", "path": {"e": "lit_str", "v": "data"}});
+    let joined = |parts: Vec<Value>| json!({"e": "join_path", "parts": parts});
+    let lit = |v: &str| json!({"e": "lit_str", "v": v});
+    let pure = |args: Vec<Value>| json!({"e": "call_pure", "args": args});
+    // A `from` import binds the modeled function or class to the same
+    // lowering as the qualified form, under the imported name or an
+    // alias: the statement records the canonical module and name.
+    for (code, expected) in [
+        (
+            r#"from os import getenv; print(getenv("LABELS"))"#,
+            json!({"e": "env_read", "key": lit("LABELS")}),
+        ),
+        (
+            r#"from os import getenv as ge; print(ge("LABELS"))"#,
+            json!({"e": "env_read", "key": lit("LABELS")}),
+        ),
+        (
+            r#"from os import path; print(path.join("d", "f"))"#,
+            joined(vec![lit("d"), lit("f")]),
+        ),
+        (
+            r#"from os import path as p; print(p.basename(open("data").read()))"#,
+            pure(vec![file("data")]),
+        ),
+        (
+            r#"from pathlib import Path as P; print(P("data").read_text())"#,
+            read.clone(),
+        ),
+        (
+            r#"from json import loads; print(loads(open("data").read()))"#,
+            pure(vec![file("data")]),
+        ),
+        (
+            r#"from json import dumps; print(dumps({"k": 1}))"#,
+            pure(vec![pure(vec![lit("k"), json!({"e": "lit_other"})])]),
+        ),
+        (
+            r#"from re import findall; print(findall("a", open("data").read()))"#,
+            pure(vec![lit("a"), file("data")]),
+        ),
+        (
+            r#"from csv import reader; print(reader(open("data")))"#,
+            pure(vec![file("data")]),
+        ),
+        (
+            r#"from os import listdir; print(listdir())"#,
+            json!({"e": "path_read", "path": lit(".")}),
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][1]["expr"]["val"], expected, "{code}");
+        assert_eq!(
+            f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+            tree,
+            "{code}"
+        );
+    }
+    // The import statement records the canonical module and name.
+    let tree = f.ast("py", r#"from os import getenv as ge"#)?;
+    assert_eq!(
+        tree["stmts"][0],
+        json!({"op": "import", "module": "os", "names": ["getenv"]})
+    );
+    // A qualified `os.remove` / `os.unlink` / `os.replace` lowers
+    // exactly as the bare-name form, and a rebound `os` stays opaque.
+    for (code, expected) in [
+        (
+            r#"import os; os.remove("a")"#,
+            json!({"e": "path_delete", "path": lit("a")}),
+        ),
+        (
+            r#"import os; os.unlink("a")"#,
+            json!({"e": "path_delete", "path": lit("a")}),
+        ),
+        (
+            r#"import os; os.replace("a", "b")"#,
+            pure(vec![
+                json!({"e": "path_read", "path": lit("a")}),
+                json!({"e": "path_read", "path": lit("b")}),
+            ]),
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][1]["expr"], expected, "{code}");
+    }
+    // A rebound imported name, a module used as a value, a wrong
+    // arity, a keyword, or a name the module does not model stays
+    // opaque, exactly as for the qualified form.
+    for code in [
+        r#"import os; os = 1; os.remove("a")"#,
+        r#"from os import getenv; getenv = 1; print(getenv("X"))"#,
+        r#"from os import path; print(path)"#,
+        r#"from os import path; print(path.join())"#,
+        r#"from os import path; print(path.basename("a", "b"))"#,
+        r#"from os import path; print(path.getsize("a", "b"))"#,
+        r#"from os import path; print(path.split("a"))"#,
+        r#"from json import loads; print(loads())"#,
+        r#"from json import loads; print(loads("a", "b"))"#,
+        r#"from json import loads; print(loads(x="a"))"#,
+        r#"from os import getcwd; print(getcwd())"#,
+        r#"from os import environ; print(environ["X"])"#,
+        r#"from os import os; print(os)"#,
+        r#"from pathlib import Path as Path; print(Path("a").read_text())"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
     }
     Ok(())
 }
@@ -5639,7 +5754,6 @@ fn python_bare_in_place_mutators_decide_through_call_pure() -> Result<()> {
         r#"rows = []; rows.clear(1)"#,
         r#"d = {}; d.update(k=1)"#,
         r#"import os; os.path.append("x")"#,
-        r#"import os; os.remove("x")"#,
         r#"rows.append(1)"#,
         r#"rows = []; rows.append(x=open("data").read())"#,
         r#"if True:

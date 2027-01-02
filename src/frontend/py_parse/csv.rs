@@ -7,6 +7,18 @@ pub(super) fn is_reader(func: &Expr) -> bool {
             && name(&attr.value).ok() == Some("csv"))
 }
 
+pub(super) fn is_reader_bound(func: &Expr, bindings: &super::Bindings) -> bool {
+    // `from csv import reader` binds the same reader under a bare
+    // name; the qualified form keeps its literal gate above.
+    match func {
+        Expr::Name(n) => matches!(
+            super::lookup(bindings, &n.id),
+            Some(super::Binding::ModuleFn { module: "csv", .. })
+        ),
+        _ => false,
+    }
+}
+
 pub(super) fn reader(input: &Expr, keywords: &[ast::Keyword]) -> Result<Value> {
     let file = read_open(&empty_bindings(), input, &["r"])?;
     let mut args = vec![file];
