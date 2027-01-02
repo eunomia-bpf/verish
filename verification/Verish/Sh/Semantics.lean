@@ -450,7 +450,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend" | "umask" | "ulimit"
   | "dirs"
   | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" | "trap"
-  | "alias" | "unalias" | "history" | "times" | "getopts" => []
+  | "alias" | "unalias" | "history" | "times" | "getopts" | "compgen" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -1101,6 +1101,34 @@ def typeArgsOk : List String → Bool
         && typeArgsOk rest
     else rest.isEmpty || typeArgsOk rest
 
+/-- A `compgen` listing of the shell's in-memory completion tables
+only: the valueless `-a`, `-b`, `-e`, `-k` and `-v` flags and the
+`-A` action forms naming one of those same tables, with at most one
+literal prefix word. The tables hold names the shell already
+knows, so a listing opens no file and binds no variable. `-A`
+actions that walk the file system (`file`, `directory`), search
+`PATH` (`command`), or consult the network or system databases
+(`host`, `service`, `user`) stay refused, as do `-d`, `-f` and
+`-c`, and every form that runs a callback or names a word list
+(`-F`, `-C`, `-P`, `-W`, `-G`, `-X`, `-o`, `-s`, `-I`). A second
+prefix or a dynamic word stays refused too. -/
+def compgenActionOk (a : String) : Bool :=
+  ["alias", "builtin", "disabled", "enabled", "export", "function", "help",
+   "keyword", "setting", "shopt", "signal", "variable"].contains a
+
+def compgenOk : List String → Bool
+  | [] => true
+  | a :: rest =>
+    if ["-a", "-b", "-e", "-k", "-v"].contains a then compgenOk rest
+    else if a == "-A" then
+      match rest with
+      | act :: tail => compgenActionOk act && compgenOk tail
+      | [] => false
+    else if a.startsWith "-A" then
+      compgenActionOk (String.ofList (a.toList.drop 2)) && compgenOk rest
+    else if !a.isEmpty && !a.startsWith "-" then rest.isEmpty
+    else false
+
 /-- `dirs` with no argument lists the directory stack, and `-v`
 (numbered) and `-l` (long form), in any cluster such as `-vl`,
 only change how the stack is printed: neither opens a file nor
@@ -1189,6 +1217,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "jobs" => jobArgsOk ["-l", "-n", "-p", "-r", "-s"] args
   | "disown" => jobArgsOk ["-a", "-h", "-r"] args
   | "fg" | "bg" => jobArgsOk [] args
+  | "compgen" => compgenOk args
   | "suspend" => suspendOk args
   | "umask" => umaskOk args
   | "ulimit" => ulimitOk args
@@ -1326,7 +1355,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
   | "fg" | "bg" | "suspend" | "umask" | "ulimit" | "dirs"
   | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" | "trap"
-  | "alias" | "unalias" | "history" | "times" | "getopts" => true
+  | "alias" | "unalias" | "history" | "times" | "getopts" | "compgen" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -2213,6 +2242,44 @@ theorem cmdEvents_dirs_plus_index :
 theorem cmdEvents_dirs_unknown_flag :
     cmdEvents ["w"] "dirs" ["-x"] = none := by
   simp [cmdEvents, toolOptionsOk, dirsOk]
+
+theorem cmdEvents_compgen_no_args :
+    cmdEvents ["w"] "compgen" [] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, compgenOk]
+
+theorem cmdEvents_compgen_alias_flag :
+    cmdEvents ["w"] "compgen" ["-a"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, compgenOk]
+
+theorem cmdEvents_compgen_action_prefix :
+    cmdEvents ["w"] "compgen" ["-A", "variable", "pre"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, compgenOk,
+    compgenActionOk]
+
+theorem cmdEvents_compgen_attached_action :
+    cmdEvents ["w"] "compgen" ["-Aalias", "pre"] = some [] := by
+  have h : compgenOk ["-Aalias", "pre"] = true := by decide +kernel
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, h]
+
+theorem cmdEvents_compgen_file_action :
+    cmdEvents ["w"] "compgen" ["-A", "file"] = none := by
+  simp [cmdEvents, toolOptionsOk, compgenOk, compgenActionOk]
+
+theorem cmdEvents_compgen_directory_flag :
+    cmdEvents ["w"] "compgen" ["-d"] = none := by
+  simp [cmdEvents, toolOptionsOk, compgenOk]
+
+theorem cmdEvents_compgen_callback :
+    cmdEvents ["w"] "compgen" ["-F", "myfunc"] = none := by
+  simp [cmdEvents, toolOptionsOk, compgenOk]
+
+theorem cmdEvents_compgen_two_prefixes :
+    cmdEvents ["w"] "compgen" ["pre", "extra"] = none := by
+  simp [cmdEvents, toolOptionsOk, compgenOk]
+
+theorem cmdEvents_compgen_bare_action :
+    cmdEvents ["w"] "compgen" ["-A"] = none := by
+  simp [cmdEvents, toolOptionsOk, compgenOk]
 theorem cmdEvents_shopt_o :
     cmdEvents ["w"] "shopt" ["-o"] = some [] := by
   simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, shoptOk]

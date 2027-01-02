@@ -3139,6 +3139,63 @@ fn process_substitution_desugars_to_sequenced_programs() -> Result<()> {
 }
 
 #[test]
+fn compgen_lists_in_memory_tables_only() -> Result<()> {
+    let f = Fixture::new()?;
+    // In-memory completion tables with an optional literal prefix
+    // reach the checker as simple commands: no file is opened.
+    for code in [
+        "compgen",
+        "compgen -a",
+        "compgen -v",
+        "compgen -v pre",
+        "compgen -A variable",
+        "compgen -A variable pre",
+        "compgen -Aalias",
+        "compgen -Aalias pre",
+        "compgen -A builtin -v",
+        "compgen -k pre",
+        "compgen -a -b -e -k -v",
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": "compgen"}), "{code}");
+    }
+    // File-system, `PATH`, network or system-database actions,
+    // `-d`/`-f`/`-c`, callbacks and word lists, a second prefix
+    // and dynamic words stay opaque.
+    for code in [
+        "compgen -A file",
+        "compgen -A directory",
+        "compgen -A command",
+        "compgen -A host",
+        "compgen -A service",
+        "compgen -A user",
+        "compgen -Afile",
+        "compgen -A",
+        "compgen -d",
+        "compgen -f",
+        "compgen -c",
+        "compgen -F myfunc",
+        "compgen -C myfunc",
+        "compgen -P pre",
+        "compgen -W 'a b'",
+        "compgen -G '*.txt'",
+        "compgen -X '!*.txt'",
+        "compgen -o plusdirs",
+        "compgen -s pre",
+        "compgen -I",
+        "compgen -x",
+        "compgen pre extra",
+        "compgen $pre",
+        "compgen -v $pre",
+        "compgen -A $action",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn background_jobs_desugar_to_subshells() -> Result<()> {
     let f = Fixture::new()?;
     // A trailing `&` backgrounds only the segment since the last

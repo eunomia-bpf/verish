@@ -477,6 +477,50 @@ fn logout_ok(args: &[Word]) -> Result<()> {
     }
 }
 
+/// `compgen` forms the checker accepts (`compgenOk`): the valueless
+/// in-memory table flags `-a`, `-b`, `-e`, `-k` and `-v`, and `-A`
+/// naming one of the same in-memory tables (separate or attached),
+/// with at most one literal prefix word. The tables hold names the
+/// shell already knows, so a listing opens no file and binds no
+/// variable. File-system, `PATH`, network or system-database
+/// actions, `-d`/`-f`/`-c`, callback and word-list forms, a second
+/// prefix and dynamic words stay opaque.
+fn compgen_ok(args: &[Word]) -> Result<()> {
+    const TABLES: &[&str] = &[
+        "alias", "builtin", "disabled", "enabled", "export", "function", "help", "keyword",
+        "setting", "shopt", "signal", "variable",
+    ];
+    let mut rest = args;
+    while let Some(word) = rest.first() {
+        let flag = word.literal()?;
+        match flag {
+            "-a" | "-b" | "-e" | "-k" | "-v" => rest = &rest[1..],
+            "-A" => {
+                let Some(action) = rest.get(1).map(Word::literal).transpose()? else {
+                    bail!("unsupported compgen arguments")
+                };
+                ensure!(TABLES.contains(&action), "unsupported compgen arguments");
+                rest = &rest[2..];
+            }
+            _ if flag.starts_with("-A") => {
+                ensure!(
+                    TABLES.iter().any(|t| *t == &flag[2..]),
+                    "unsupported compgen arguments"
+                );
+                rest = &rest[1..];
+            }
+            _ if flag.is_empty() || flag.starts_with('-') => {
+                bail!("unsupported compgen arguments")
+            }
+            _ => {
+                ensure!(rest.len() == 1, "unsupported compgen arguments");
+                return Ok(());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// `times` takes no argument: it only prints process times, so
 /// every argument stays opaque.
 fn times_ok(args: &[Word]) -> Result<()> {
@@ -702,6 +746,14 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         }
         "logout" => {
             logout_ok(args)?;
+            return Ok(None);
+        }
+        // `compgen` lists completion candidates from the shell's
+        // in-memory tables only: it opens no file and binds no
+        // variable. The gate mirrors the checker (`compgenOk`).
+        // It is analysis-only and has no native lowering.
+        "compgen" => {
+            compgen_ok(args)?;
             return Ok(None);
         }
         // `times` only prints the current shell's and its children's
