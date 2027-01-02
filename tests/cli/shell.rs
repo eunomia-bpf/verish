@@ -990,6 +990,81 @@ fn tee_and_touch_have_no_native_lowering() -> Result<()> {
 }
 
 #[test]
+fn chmod_and_chown_preserve_literal_operands() -> Result<()> {
+    let f = Fixture::new()?;
+    for (code, cmd, args) in [
+        (
+            "chmod -v 755 out/log data",
+            "chmod",
+            json!([{"lit": "-v"}, {"lit": "755"}, {"lit": "out/log"}, {"lit": "data"}]),
+        ),
+        (
+            "chmod u=rw,g=r,o= data",
+            "chmod",
+            json!([{"lit": "u=rw,g=r,o="}, {"lit": "data"}]),
+        ),
+        (
+            "chown -f alice:staff data",
+            "chown",
+            json!([{"lit": "-f"}, {"lit": "alice:staff"}, {"lit": "data"}]),
+        ),
+        (
+            "chown :staff data",
+            "chown",
+            json!([{"lit": ":staff"}, {"lit": "data"}]),
+        ),
+        (
+            "chown alice: data",
+            "chown",
+            json!([{"lit": "alice:"}, {"lit": "data"}]),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": cmd}), "{code}");
+        assert_eq!(tree["args"], args, "{code}");
+    }
+    // Dynamic modes, owner specifications or operands stay opaque
+    // at the frontend.
+    for code in ["chmod $mode data", "chmod 755 $file", "chown $user data"] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // Recursion, reference files, malformed modes or owner
+    // specifications and missing operands pass the frontend as
+    // literal arguments and are refused by the checker's
+    // `toolOptionsOk` gate instead (pinned by the Lean #guards).
+    for code in [
+        "chmod -R 755 data",
+        "chmod --reference ref data",
+        "chmod 888 data",
+        "chmod 755",
+        "chown -R alice data",
+        "chown --reference ref data",
+        "chown a:b:c data",
+        "chown alice",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "simple", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
+fn chmod_and_chown_have_no_native_lowering() -> Result<()> {
+    let f = Fixture::new()?;
+    f.peer(&report("PROVED").to_string(), 0)?;
+    for code in ["chmod 755 out/log", "chown alice out/log"] {
+        let out = f.cli().args(["run", "-c", code]).output()?;
+        assert_eq!(out.status.code(), Some(1), "{code}");
+        assert!(
+            String::from_utf8(out.stderr)?.contains("unsupported native invocation"),
+            "{code}"
+        );
+        assert!(!f.0.path().join("out/log").exists(), "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn stdin_filters_preserve_literal_operands() -> Result<()> {
     let f = Fixture::new()?;
     for (code, cmd, args) in [

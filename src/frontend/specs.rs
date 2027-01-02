@@ -794,6 +794,10 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
         // native lowering, so `run` still refuses.
         "du" | "diff" | "cmp" | "comm" | "sha256sum" | "md5sum" | "sha1sum" | "rg" | "tee"
         | "touch" | "base64" | "od" | "xxd" | "nl"
+        // `chmod` and `chown` write only the metadata of their file
+        // operands, gated by `toolOptionsOk` on the mode or owner
+        // specification and the valueless flags.
+        | "chmod" | "chown"
         // Path/name inspection: `basename`/`dirname` are pure string
         // operations, the rest read their operands. The checker gates
         // their options (`toolOptionsOk`). None has a native lowering,
