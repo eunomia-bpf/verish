@@ -55,7 +55,10 @@ alone, or one or more names without `=`) only drops alias
 entries, which the checker does not track, and reports no
 effects; `-v`, `--`, `name=value` and dynamic words stay
 opaque.
-`dirs` with no argument lists the directory stack, and `-v`
+`kill -l` and `kill -L` only print the fixed signal
+name/number table: they send no signal and open no file.
+Every signalling form stays opaque. `dirs` with no argument
+lists the directory stack, and `-v`
 (numbered) and `-l` (long form), in any cluster such as `-vl`,
 only change how it is printed: it opens no file and changes
 no directory. `dirs -c`, `dirs -p`, `dirs -n`, a bare or

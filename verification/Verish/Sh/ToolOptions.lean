@@ -533,6 +533,15 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("shift", ["1", "2"]), ("shift", ["--"]), ("shift", [""])].all
   fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
 
+-- `kill -l` and `kill -L` only print the fixed signal name/number
+-- table: no signal is sent and no file is opened. Every signalling
+-- form, a signal named for lookup and a bare `kill` stay refused.
+#guard [("kill", ["-l"]), ("kill", ["-L"])].all
+  fun (cmd, args) => reprStr (cmdEvents ["w"] cmd args) == reprStr (some ([] : List OsEvent))
+#guard [("kill", []), ("kill", ["1"]), ("kill", ["-9", "1"]), ("kill", ["-s", "TERM", "1"]),
+    ("kill", ["-l", "9"]), ("kill", ["-l", "-L"]), ("kill", ["$x"])].all
+  fun (cmd, args) => (cmdEvents ["w"] cmd args).isNone
+
 -- `type` and `hash` only report or forget command-table state, so
 -- they have no file effect, except for the forms that would list
 -- aliases or change later resolution.
