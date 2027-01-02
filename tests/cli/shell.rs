@@ -547,6 +547,119 @@ fn pushd_threads_like_cd_and_popd_stays_opaque() -> Result<()> {
 }
 
 #[test]
+fn test_operands_accept_parameter_expansions_for_the_checker() -> Result<()> {
+    let f = Fixture::new()?;
+    // Every expansion shape the checker decides from the bound
+    // environment is a single operand: quoted forms keep their
+    // bare shape, unquoted forms keep their `Split` wrapper, and
+    // the same holds inside `[[ ]]` and a `case` subject, which
+    // desugar to `test` conditions. An assign-default of an
+    // ordinary name is kept; one writing a loop variable, `IFS`,
+    // a special variable or an arithmetic name stays opaque
+    // through the existing gate.
+    for (code, args) in [
+        (
+            "test \"${x:-b}\" = a",
+            json!([default_word("x", true, true, json!({"lit": "b"})), {"lit": "="}, {"lit": "a"}]),
+        ),
+        (
+            "test -z ${x:-b}",
+            json!([{"lit": "-z"}, {"split": default_word("x", true, true, json!({"lit": "b"}))}]),
+        ),
+        (
+            "test -f ${x:-b}",
+            json!([{"lit": "-f"}, {"split": default_word("x", true, true, json!({"lit": "b"}))}]),
+        ),
+        (
+            "test ${f:=data} = data",
+            json!([{"split": assign_word("f", true, json!({"lit": "data"}))}, {"lit": "="}, {"lit": "data"}]),
+        ),
+        (
+            "test \"${x:?missing}\" = a",
+            json!([error_word("x", true, json!({"lit": "missing"})), {"lit": "="}, {"lit": "a"}]),
+        ),
+        (
+            "test ${x#pre} = a",
+            json!([{"split": trim_word("x", true, false, "pre")}, {"lit": "="}, {"lit": "a"}]),
+        ),
+        (
+            "test ${x/a/b} = a",
+            json!([{"split": subst_word("x", false, "a", json!({"lit": "b"}))}, {"lit": "="}, {"lit": "a"}]),
+        ),
+        (
+            "test ${#x} = 1",
+            json!([{"split": {"length": {"name": "x"}}}, {"lit": "="}, {"lit": "1"}]),
+        ),
+        (
+            "test ${x:1:2} = a",
+            json!([{"split": sub_word("x", 1, Some(2))}, {"lit": "="}, {"lit": "a"}]),
+        ),
+        (
+            "test ${x^^} = a",
+            json!([{"split": case_word("x", true, true)}, {"lit": "="}, {"lit": "a"}]),
+        ),
+        (
+            "test ${!x} = a",
+            json!([{"split": {"indirect": {"name": "x"}}}, {"lit": "="}, {"lit": "a"}]),
+        ),
+        (
+            "[[ ${x:-b} == a ]]",
+            json!([default_word("x", true, true, json!({"lit": "b"})), {"lit": "=="}, {"lit": "a"}]),
+        ),
+        (
+            "[[ ${x:-b} < a ]]",
+            json!([default_word("x", true, true, json!({"lit": "b"})), {"lit": "<"}, {"lit": "a"}]),
+        ),
+    ] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "simple", "{code}");
+        assert_eq!(tree["cmd"], json!({"lit": "test"}), "{code}");
+        assert_eq!(tree["args"], args, "{code}");
+    }
+    let tree = f.ast("sh", "case ${x:-c} in a) cat a ;; esac")?;
+    assert_eq!(tree["op"], "if_else");
+    assert_eq!(
+        tree["cond"]["args"],
+        json!([
+            default_word("x", true, true, json!({"lit": "c"})),
+            {"lit": "="},
+            {"lit": "a"}
+        ])
+    );
+    let tree = f.ast("sh", "case \"${f:=a}\" in a) cat a ;; esac")?;
+    assert_eq!(tree["op"], "if_else");
+    assert_eq!(
+        tree["cond"]["args"],
+        json!([assign_word("f", true, json!({"lit": "a"})), {"lit": "="}, {"lit": "a"}])
+    );
+    for code in [
+        // Integer and `-t` positions keep refusing a masked expansion.
+        "test ${x:-1} -eq 1",
+        "test -t ${x:-1}",
+        "test 1 -eq ${x:-1}",
+        // A concatenation or glob is not a single operand.
+        "test pre${x:-b} = a",
+        "test ${x:-b}post = a",
+        "test -f a*",
+        // Assign-defaults that write a tracked name stay opaque,
+        // in `test` operands and in a `case` subject alike. An
+        // ordinary name is not tracked, so `${f:=a}` above is
+        // kept even unquoted; the loop form writes the loop's
+        // own binding.
+        "test ${IFS:=a} = a",
+        "test ${PATH:=a} = a",
+        "((x = 1)); test ${x:=a} = a",
+        "for f in data; do test ${f:=a} = a; done",
+        "case ${IFS:=a} in a) cat a ;; esac",
+        "for f in data; do case ${f:=a} in a) cat a ;; esac; done",
+        "case ${PATH:=a} in a) cat a ;; esac",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn test_and_bracket_preserve_file_primaries_and_refuse_others() -> Result<()> {
     let f = Fixture::new()?;
     for (code, cmd, args) in [
