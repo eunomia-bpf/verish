@@ -426,13 +426,39 @@ fn assignments(stmts: &[Stmt], out: &mut Vec<(String, Expr, bool)>) {
     let mut bodies: Vec<&[Stmt]> = Vec::new();
     for stmt in stmts {
         match stmt {
-            Stmt::Assign(s) => s.targets.iter().for_each(|t| add(t, &s.value, true)),
+            Stmt::Assign(s) => {
+                s.targets.iter().for_each(|t| add(t, &s.value, true));
+                // `d[k] = v` makes `d` hold `k` and `v`, so both
+                // count as parts of `d` even though the lowering
+                // records no plain assignment for them: `update_shared`
+                // then gives a later update of `k` or `v` to every
+                // other name of `d`, as for a mutator's arguments.
+                for target in &s.targets {
+                    if let Expr::Subscript(sub) = target
+                        && let Expr::Name(container) = sub.value.as_ref()
+                    {
+                        let receiver = Expr::Name(container.clone());
+                        add(&receiver, &sub.slice, false);
+                        add(&receiver, &s.value, false);
+                    }
+                }
+            }
             Stmt::AnnAssign(s) => {
                 if let Some(value) = &s.value {
                     add(&s.target, value, true);
                 }
             }
-            Stmt::AugAssign(s) => add(&s.target, &s.value, true),
+            Stmt::AugAssign(s) => {
+                add(&s.target, &s.value, true);
+                // `d[k] op= v` likewise makes `d` hold `k` and `v`.
+                if let Expr::Subscript(sub) = s.target.as_ref()
+                    && let Expr::Name(container) = sub.value.as_ref()
+                {
+                    let receiver = Expr::Name(container.clone());
+                    add(&receiver, &sub.slice, false);
+                    add(&receiver, &s.value, false);
+                }
+            }
             Stmt::For(s) => {
                 add(&s.target, &s.iter, false);
                 bodies.extend([&*s.body, &*s.orelse]);
@@ -1982,12 +2008,16 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
                     !matches!(sub.slice.as_ref(), Expr::Slice(_)),
                     "item assignment with a slice key"
                 );
+                // `update_shared` needs exactly two operands, so the
+                // key and the value are one inner `call_pure`, as for
+                // a mutator's arguments.
                 let args = vec![
                     Value::Var {
                         name: container.id.to_string(),
                     },
-                    value(bindings, &sub.slice)?,
-                    value(bindings, &s.value)?,
+                    Value::CallPure {
+                        args: vec![value(bindings, &sub.slice)?, value(bindings, &s.value)?],
+                    },
                 ];
                 return Ok(Statement::Assign {
                     var: container.id.to_string(),
@@ -2033,12 +2063,15 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
                     !matches!(sub.slice.as_ref(), Expr::Slice(_)),
                     "item assignment with a slice key"
                 );
+                // As for `d[k] = v`: the key and the value are one
+                // inner `call_pure`, so `update_shared` fires.
                 let args = vec![
                     Value::Var {
                         name: container.id.to_string(),
                     },
-                    value(bindings, &sub.slice)?,
-                    value(bindings, &s.value)?,
+                    Value::CallPure {
+                        args: vec![value(bindings, &sub.slice)?, value(bindings, &s.value)?],
+                    },
                 ];
                 return Ok(Statement::Assign {
                     var: container.id.to_string(),
