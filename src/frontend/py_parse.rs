@@ -2444,7 +2444,15 @@ pub(super) fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
     match expr {
         Expr::Constant(c) => match &c.value {
             Constant::Str(v) => Ok(Value::LitStr { v: v.clone() }),
-            Constant::Int(_) | Constant::Bool(_) | Constant::None => Ok(Value::LitOther),
+            // A float or complex constant carries no effect of its
+            // own, exactly as an int, bool or None: the value is
+            // fixed by the source, so it lowers to the same
+            // `lit_other` the Lean frontend gives every constant.
+            Constant::Int(_)
+            | Constant::Bool(_)
+            | Constant::None
+            | Constant::Float(_)
+            | Constant::Complex { .. } => Ok(Value::LitOther),
             _ => bail!("unsupported Python literal"),
         },
         // An assignment expression decides its value through the one
@@ -3163,6 +3171,15 @@ fn keyword_values(
             | ("enumerate", [Some("start")], 1..)
             | ("zip", [Some("strict")], _)
             | ("round", [Some("ndigits")], 1..)
+            // `pow` names its third argument `mod` only with
+            // exactly two positionals: the three-argument form
+            // rejects a `mod` keyword in CPython, and one
+            // positional misses the required exponent. `min` and
+            // `max` name a `default` only over one positional
+            // iterable: multiple positionals reject `default` in
+            // CPython.
+            | ("pow", [Some("mod")], 2)
+            | ("min" | "max", [Some("default")], 1)
             | ("int", [Some("base")], 1)
             | ("str", [Some("encoding")], 1)
             | (
