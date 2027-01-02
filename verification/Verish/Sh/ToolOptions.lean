@@ -107,6 +107,10 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("grep", ["--exclude="]),     ("grep", ["--include", "-n", "a", "data"]),
     ("grep", ["--include", "--exclude", "a", "data"]),
     ("grep", ["--", "a", "-data"]), ("grep", ["-e", "a", "--", "-data"]),
+    -- `-e` as a `-m` value is a count, not a pattern; `-e` after
+    -- `--` is a file name, and dash-leading files stay refused.
+    ("grep", ["-m", "-e", "a"]), ("grep", ["a", "data", "--", "-e"]),
+    ("grep", ["-e", "a", "data", "--", "-e"]),
     ("grep", ["-A", "-x", "data"]), ("grep", ["-e"]), ("grep", ["--"]),
     ("rg", ["-e", "a", "--", "-data"]),
     ("grep", ["--include", "", "a", "data"]),
@@ -154,6 +158,13 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     ("grep", ["-e", "--policy", "out/help"]),
     ("grep", ["-h", "--", "--checker", "out/check-help", "out/bench-help"]),
     ("grep", ["-e", "-n", "data"]), ("grep", ["-e", "a", "--", "data"]),
+    -- GNU grep permutes options past file names: a file before `-e`
+    -- is still a file, and a pattern value that looks like a flag is
+    -- not an option.
+    ("grep", ["data", "-e", "a"]), ("grep", ["-n", "data", "-e", "a", "b"]),
+    ("grep", ["-m", "1", "data", "-e", "a"]),
+    ("grep", ["--", "-e", "data"]),
+    ("rg", ["key", "-e", "S"]), ("rg", ["secret", "-e", "S"]),
     ("rg", ["-e", "--policy", "data"]),
     ("grep", ["-rh", "a", "dir"]), ("grep", ["--", "a", "data"]), ("uniq", ["-c"]),
     ("grep", ["--include", "*.rs", "a", "data"]),
@@ -238,7 +249,14 @@ theorem analyzeSh_options_rejected (env : List (String × String)) (cwd : NormPa
     (["-h", "--", "--checker", "out/check-help", "out/bench-help"],
       [OsEvent.read ["w", "out", "check-help"], OsEvent.read ["w", "out", "bench-help"]]),
     (["-e", "-n", "data"], [OsEvent.read ["w", "data"]]),
-    (["-e", "a", "--", "data"], [OsEvent.read ["w", "data"]])].all
+    (["-e", "a", "--", "data"], [OsEvent.read ["w", "data"]]),
+    -- A file before `-e` is still a file: GNU grep permutes options
+    -- past file names, so `grep data -e a` reads `data`.
+    (["data", "-e", "a"], [OsEvent.read ["w", "data"]]),
+    (["-n", "data", "-e", "a", "b"],
+      [OsEvent.read ["w", "data"], OsEvent.read ["w", "b"]]),
+    (["-m", "1", "data", "-e", "a"], [OsEvent.read ["w", "data"]]),
+    (["--", "-e", "data"], [OsEvent.read ["w", "data"]])].all
   fun (args, evs) => reprStr (cmdEventsList ["w"] "grep" args) == reprStr evs
 -- Path and name inspection: `basename`/`dirname` read no file, the
 -- rest read exactly their path operands (a `stat -c` format is not
