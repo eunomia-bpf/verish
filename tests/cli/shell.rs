@@ -2731,9 +2731,30 @@ fn assign_and_error_expansions_stay_in_the_ir_for_the_checker() -> Result<()> {
         "cat ${f:=data; done",
         "cat ${f:-${PATH:=/x}}",
         "((x = 1)); cat ${x:=2}",
+        // The list of a `for` loop is expanded before the loop
+        // binds its variable, so an assign-default there writes
+        // first: a loop variable, `IFS`, a special variable or an
+        // arithmetic name stays opaque there too. The last case
+        // writes the outer loop's variable from the inner list.
+        "for x in ''; do for y in \"${x:=/../secret}\"; do echo a; done; cat \"sub$x\"; done",
+        "((x = 1)); for y in \"${x:=2}\"; do cat in; done",
+        "for y in \"${IFS:=x}\"; do cat in; done",
+        "for y in \"${PATH:=/x}\"; do cat in; done",
+        "select y in \"${IFS:=x}\"; do cat in; done",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
+    // An assign-default of an ordinary name in a loop list still
+    // lowers, as it does in a simple command.
+    let tree = f.ast("sh", "for y in \"${f:=data}\"; do cat \"$y\"; done")?;
+    assert_eq!(
+        tree["op"], "for_in",
+        "assign-default of an ordinary name in a loop list"
+    );
+    assert_eq!(
+        tree["items"][0],
+        assign_word("f", true, json!({"lit": "data"}))
+    );
     // An error expansion never writes, so it may name any of
     // those variables, and its message is never evaluated. An
     // empty message is legal, as in Bash.
