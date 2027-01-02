@@ -7,12 +7,24 @@
 use crate::frontend::sh_parse::Word;
 
 /// Whether a word can be an operand of a `test` expression: a
-/// literal or a variable.  A concatenation or glob is not a single
-/// operand, so it stays opaque.
+/// literal or a variable, or an assign-default (`${name:=word}`)
+/// whose replacement is itself an operand.  The checker decides
+/// an assign-default from the environment it binds, exactly as
+/// for the same word in a command argument, so it is one operand
+/// here too; a write to a loop variable, `IFS`, a special
+/// variable or an arithmetic name is refused by the parser's
+/// assign-default gate before this runs.  A concatenation, glob
+/// or other expansion is not a single operand, so it stays
+/// opaque.
 fn operand_word(w: &Word) -> bool {
     match w {
         Word::Lit(_) | Word::Var(_) => true,
-        Word::Split(word) => matches!(**word, Word::Var(_)),
+        Word::Split(word) => match &**word {
+            Word::Var(_) => true,
+            Word::Assign { replacement, .. } => operand_word(replacement),
+            _ => false,
+        },
+        Word::Assign { replacement, .. } => operand_word(replacement),
         _ => false,
     }
 }
@@ -120,13 +132,14 @@ fn expr(args: &[&str], i: &mut usize) -> bool {
 }
 
 /// Whether `cmd args` is a supported `test` or `[` expression with
-/// symbolic operands.  Each argument is either a literal word or a
-/// variable; the checker decides the variable's value.  A
-/// concatenation or glob argument is not a single operand, so it
-/// stays opaque.  Variables are masked as a non-numeric token, so
-/// `report`'s shape rules reject them in `-t` and integer positions
-/// exactly as a dynamic word would be, while string and file
-/// primaries still accept a distinct operand.
+/// symbolic operands.  Each argument is either a literal word, a
+/// variable, or an assign-default whose replacement is an operand;
+/// the checker decides the value.  A concatenation or glob
+/// argument is not a single operand, so it stays opaque.  Variables
+/// are masked as a non-numeric token, so `report`'s shape rules
+/// reject them in `-t` and integer positions exactly as a dynamic
+/// word would be, while string and file primaries still accept a
+/// distinct operand.
 pub fn report_words(cmd: &str, args: &[Word]) -> bool {
     let mut text: Vec<&str> = Vec::with_capacity(args.len());
     for w in args {
@@ -135,7 +148,7 @@ pub fn report_words(cmd: &str, args: &[Word]) -> bool {
         }
         text.push(match w {
             Word::Lit(s) => s.as_str(),
-            Word::Var(_) | Word::Split(_) => "\u{1}",
+            Word::Var(_) | Word::Split(_) | Word::Assign { .. } => "\u{1}",
             _ => unreachable!(),
         });
     }
