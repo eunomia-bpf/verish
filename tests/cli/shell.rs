@@ -508,6 +508,45 @@ fn cd_preserves_one_literal_directory_and_refuses_other_shapes() -> Result<()> {
 }
 
 #[test]
+fn pushd_threads_like_cd_and_popd_stays_opaque() -> Result<()> {
+    let f = Fixture::new()?;
+    // `pushd DIR` moves the current directory like `cd DIR`; the
+    // stack entry it pushes is never read back, so the next
+    // command is decided from the pushed directory.
+    let tree = f.ast("sh", "pushd sub && cat data")?;
+    assert_eq!(tree["op"], "and");
+    assert_eq!(tree["left"]["cmd"], json!({"lit": "pushd"}));
+    assert_eq!(tree["left"]["args"], json!([{"lit": "sub"}]));
+    assert_eq!(tree["right"]["cmd"], json!({"lit": "cat"}));
+    assert_ne!(f.ast("sh", "pushd sub; cat data")?["op"], "opaque");
+    for code in [
+        // No argument duplicates the stack top, and `+N`/`-N`
+        // select a stack entry by depth: neither directory is
+        // modeled.
+        "pushd",
+        "pushd +1",
+        "pushd -1",
+        "pushd -n sub",
+        // A failed `pushd` leaves the directory unchanged, so a
+        // plain sequence does not know the directory of the next
+        // command.
+        "pushd ''",
+        "pushd a b",
+        "pushd $dir",
+        "pushd sub > out/log",
+        "pushd sub 2>out/err",
+        "pushd sub 2>&1",
+        // `popd` pops the stack, whose depth is not modeled.
+        "popd",
+        "popd 1",
+        "popd -n",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn test_and_bracket_preserve_file_primaries_and_refuse_others() -> Result<()> {
     let f = Fixture::new()?;
     for (code, cmd, args) in [
@@ -3156,18 +3195,11 @@ fn background_jobs_desugar_to_subshells() -> Result<()> {
         assert_eq!(tree["op"], "simple", "{code}");
     }
     // Clearing, separator, indexed and dynamic forms stay
-    // opaque; `pushd` and `popd` move the directory and mutate
-    // the stack, so they stay opaque too.
+    // opaque, and `popd` pops the unmodeled stack, so it stays
+    // opaque too. `pushd` with a plain directory threads like
+    // `cd`; see `pushd_threads_like_cd_and_popd_stays_opaque`.
     for code in [
-        "dirs -c",
-        "dirs -p",
-        "dirs -n",
-        "dirs 0",
-        "dirs +1",
-        "dirs -x",
-        "dirs $x",
-        "pushd sub",
-        "popd",
+        "dirs -c", "dirs -p", "dirs -n", "dirs 0", "dirs +1", "dirs -x", "dirs $x", "popd",
     ] {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }

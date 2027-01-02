@@ -1441,10 +1441,13 @@ end Verish.Sh
 namespace Verish.Sh
 
 /-- Concrete evaluation carrying the working directory across commands:
-`cd DIR` updates it, sequential/pipe/and/or threads the left result into
-the right, and a loop threads each iteration's cwd. This assumes that every
-`cd` succeeds and runs in the main shell. `evalSh` refuses programs where
-that matters, see `cdOk`. -/
+`cd DIR` and `pushd DIR` update it (the latter also pushes the
+previous directory onto the stack, which no accepted command reads
+back, so only the current directory is tracked), sequential/pipe/and/or
+threads the left result into the right, and a loop threads each
+iteration's cwd. This assumes that every `cd`/`pushd` succeeds and
+runs in the main shell. `evalSh` refuses programs where that matters,
+see `cdOk`. -/
 def evalShCwd (env : List (String × String)) (cwd : NormPath) :
     ShAst → Option (NormPath × List OsEvent)
   | .opaque _ => none
@@ -1463,7 +1466,7 @@ def evalShCwd (env : List (String × String)) (cwd : NormPath) :
         redirs.mapM (fun r => match evalWord env r.target with
           | some t => some (r.kind, t) | none => none), emb with
       | some c, some as, some rs, _ =>
-        if c == "cd" then
+        if c == "cd" || c == "pushd" then
           -- A redirection would name a file the trace does not record.
           match as, rs with
           | [d], [] =>
@@ -1536,7 +1539,7 @@ name that is not literal may be `cd`. -/
 def usesCd : ShAst → Bool
   | .opaque _ => false
   | .simple cmd _ _ _ _ => match cmd with
-    | .lit c => c == "cd"
+    | .lit c => c == "cd" || c == "pushd"
     | _ => true
   | .neg inner => usesCd inner
   | .subshell _ => false
@@ -1553,9 +1556,17 @@ assignments, which may set `CDPATH`. An inherited `CDPATH` is assumed unset. -/
 def cdOk : ShAst → Bool
   | .opaque _ => true
   | .simple cmd args _ envs _ => match cmd with
-    | .lit c => c != "cd" || (envs.isEmpty && args.all fun a => match a with
-      | .lit d => !d.startsWith "-"
-      | _ => false)
+    | .lit c => if c == "cd" then
+        envs.isEmpty && args.all fun a => match a with
+          | .lit d => !d.startsWith "-"
+          | _ => false
+      else if c == "pushd" then
+        -- `+N`/`-N` select a stack entry by depth, which is not
+        -- modeled, so only a plain directory name is accepted.
+        envs.isEmpty && args.all fun a => match a with
+          | .lit d => !d.startsWith "-" && !d.startsWith "+"
+          | _ => false
+      else true
     | _ => true
   -- `! cd d && c` runs `c` only when `cd` fails, so in the old directory.
   | .neg inner => !usesCd inner
@@ -1581,9 +1592,12 @@ theorem evalSh_cd_refused {env : List (String × String)} {cwd : NormPath} {ast 
     (h : cdOk ast = false) : evalSh env cwd ast = none := by
   simp [evalSh, h]
 
--- `cd` accepts one nonempty directory and threads it into the next
--- command; extra arguments, no argument and an empty directory are
--- refused, matching the frontend's single-literal-argument check.
+-- `cd` and `pushd DIR` accept one nonempty directory and thread it
+-- into the next command; extra arguments, no argument and an empty
+-- directory are refused, matching the frontend's
+-- single-literal-argument check. `pushd` also pushes the previous
+-- directory onto the stack, which no accepted command reads back:
+-- `popd` and the `+N`/`-N` stack forms stay refused.
 theorem evalShCwd_cd (cwd : NormPath) (d : String) (hd : d ≠ "") :
     evalShCwd [] cwd (.simple (.lit "cd") [.lit d] [] [] none)
       = some (joinPath cwd d, []) := by
@@ -1623,6 +1637,47 @@ theorem evalShCwd_cd_redirected (cwd : NormPath) (d : String) (r : Redir) :
   cases h : evalWord [] r.target with
   | none => simp
   | some t => simp
+
+-- `pushd` threads the same directory as `cd DIR` for a plain literal
+-- directory: no argument, an empty directory, extra arguments or a
+-- redirection are refused, and a `+N`/`-N` stack index is refused by
+-- `cdOk`, so `evalSh` has no evaluation for it.
+theorem evalShCwd_pushd (cwd : NormPath) (d : String) (hd : d ≠ "") :
+    evalShCwd [] cwd (.simple (.lit "pushd") [.lit d] [] [] none)
+      = some (joinPath cwd d, []) := by
+  unfold evalShCwd
+  simp [evalWord, hd, procSubstOk, isProcSubstWord, procSubstSentinel]
+
+theorem evalShCwd_pushd_no_arg (cwd : NormPath) :
+    evalShCwd [] cwd (.simple (.lit "pushd") [] [] [] none) = none := by
+  unfold evalShCwd
+  simp [evalWord]
+
+theorem evalShCwd_pushd_empty (cwd : NormPath) :
+    evalShCwd [] cwd (.simple (.lit "pushd") [.lit ""] [] [] none) = none := by
+  unfold evalShCwd
+  simp [evalWord]
+
+theorem evalShCwd_pushd_two_args (cwd : NormPath) (a b : String) :
+    evalShCwd [] cwd (.simple (.lit "pushd") [.lit a, .lit b] [] [] none) = none := by
+  unfold evalShCwd
+  simp [evalWord]
+
+theorem evalShCwd_pushd_redirected (cwd : NormPath) (d : String) (r : Redir) :
+    evalShCwd [] cwd (.simple (.lit "pushd") [.lit d] [r] [] none) = none := by
+  unfold evalShCwd
+  simp only [evalWord, List.mapM_cons, List.mapM_nil]
+  cases h : evalWord [] r.target with
+  | none => simp
+  | some t => simp
+
+theorem cdOk_pushd_plus_index (n : String) :
+    cdOk (.simple (.lit "pushd") [.lit ("+" ++ n)] [] [] none) = false := by
+  simp [cdOk]
+
+theorem cdOk_pushd_minus_index (n : String) :
+    cdOk (.simple (.lit "pushd") [.lit ("-" ++ n)] [] [] none) = false := by
+  simp [cdOk]
 
 private def cd (d : String) : ShAst := .simple (.lit "cd") [.lit d] [] [] none
 private def catData : ShAst := .simple (.lit "cat") [.lit "data"] [] [] none
