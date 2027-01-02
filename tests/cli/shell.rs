@@ -4686,19 +4686,40 @@ fn declaration_builtins_bind_shell_variables_only() -> Result<()> {
         "f() { local -a items; echo done; }; f",
         "f() { local x; }; f",
         "export -x MY_FLAG=vi; echo done",
-    ] {
-        assert_ne!(f.ast("sh", code)?["op"], "opaque", "{code}");
-    }
-    // Listings, value-taking flags, subscripts, bad names, dynamic
-    // words, loop and special variables, function names, `local`
-    // outside a function and bare invocations stay opaque.
-    for code in [
-        "export",
-        "declare",
+        // Listing forms only print in-memory declarations or
+        // function definitions: no file, no tracked state.
         "declare -p",
         "declare -P",
         "declare -f",
         "declare -F",
+        "export -p",
+        "export -f",
+        "readonly -p",
+        "typeset -p",
+        "declare -p PATH",
+        "declare -p count other",
+        "declare -F f g",
+        "declare -ip count",
+        "declare -pf",
+        "f() { local -p; }; f",
+        "f() { local -p x; }; f",
+    ] {
+        assert_ne!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    // Value-taking flags, listing assignments, subscripts, bad
+    // names, dynamic words, loop and special variables, function
+    // names, `local` outside a function and bare invocations stay
+    // opaque.
+    for code in [
+        "export",
+        "declare",
+        "declare -p count=3",
+        "declare -p 1x",
+        "declare -p arr[0]",
+        "declare -pu count",
+        "declare -p -u count",
+        "declare -p $name",
+        "declare -p count -i",
         "declare -u other count",
         "declare -L 5 count",
         "declare -R 5 count",
