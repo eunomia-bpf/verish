@@ -764,7 +764,7 @@ fn unsupported_python_reports_reject_the_whole_program() -> Result<()> {
         "json.load(stream)",
         "json.load(open('data', 'w'))",
         "json.load(open('data', 'a'))",
-        "json.load(open('data', mode='r'))",
+        "json.load(open('data', encoding=open('enc').read()))",
         "json.load(open('data').read())",
         "json.load(open('data'), hook)",
     ] {

@@ -23,6 +23,30 @@ private def rejects (src : String) : Bool := (translate src).isNone
 
 #guard accepts "print(open('a.txt').read())"
   ["read w/a.txt", "flow w/a.txt __stdout__"]
+-- `file` and `mode` in keyword form take the same slots as the
+-- positional spellings, and the effect-free options decide
+-- nothing, so each form lowers to the same open event.
+#guard accepts "print(open(file='a.txt').read())"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(open('a.txt', mode='r').read())"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(open('a.txt', encoding='utf-8').read())"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(open('a.txt', errors='strict', newline='', buffering=-1, closefd=True).read())"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "print(open(file='a.txt', mode='rb', buffering=0, encoding='utf-8', errors='strict', newline='', closefd=False).read())"
+  ["read w/a.txt", "flow w/a.txt __stdout__"]
+#guard accepts "f = open('a.txt', encoding='utf-8')\nprint(f.read())"
+  ["read w/a.txt", "read w/a.txt", "flow w/a.txt __stdout__"]
+#guard rejects "print(open('a.txt', unknown=1).read())"
+#guard rejects "print(open('a.txt', encoding=1).read())"
+#guard rejects "print(open('a.txt', encoding=open('enc').read()).read())"
+#guard rejects "print(open('a.txt', buffering=open('enc').read()).read())"
+#guard rejects "print(open('a.txt', 'r', mode='r').read())"
+#guard rejects "print(open('a.txt', 'r', 0).read())"
+#guard rejects "print(open('a.txt', mode=m).read())"
+#guard rejects "print(open('a.txt', closefd='yes').read())"
+#guard rejects "print(open('a.txt', **kw).read())"
 -- Bare `print()` writes only a newline: no value flows to stdout.
 #guard accepts "print()" []
 #guard accepts "print(open('a').read(), open('b').read())" ["read w/a", "read w/b", "flow w/a __stdout__", "flow w/b __stdout__"]
