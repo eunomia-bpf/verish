@@ -144,12 +144,13 @@ fn mapfile_ok(args: &[Word]) -> Result<()> {
 
 /// Literal declaration forms shared by `export`, `declare`, `local`,
 /// `readonly` and `typeset`. A leading `-` flag cluster naming a
-/// listing (`-p`, `-P`, `-f` or `-F`, possibly with valueless
-/// attributes such as `-ip`) prints only in-memory declarations or
-/// function definitions: it opens no file and changes no state the
-/// model tracks, and its operands, when present, are plain
-/// identifiers only — a `name=value` word would bind, and a
-/// subscript is not a name. Otherwise, valueless attribute flags
+/// function listing (`-f` or `-F`, possibly with valueless
+/// attributes) prints only function definitions: it opens no file
+/// and changes no state the model tracks, and its operands, when
+/// present, are plain identifiers only — a `name=value` word would
+/// bind, and a subscript is not a name. A value listing (`-p` or
+/// `-P`) prints the values of variables, which the environment can
+/// supply, so it stays opaque. Otherwise, valueless attribute flags
 /// as single `-`/`+` clusters precede at least one literal
 /// operand that is a plain identifier or a literal `name=value`
 /// word, and the builtin binds shell variables only, which the
@@ -162,8 +163,8 @@ fn mapfile_ok(args: &[Word]) -> Result<()> {
 /// (`arr[0]` is not an identifier and has no literal `=` head).
 fn decl_ok(args: &[Word]) -> Result<()> {
     ensure!(!args.is_empty(), "unsupported declaration arguments");
-    // A listing cluster in the leading `-` flags switches the whole
-    // invocation to the print-only form.
+    // A function listing cluster in the leading `-` flags switches
+    // the whole invocation to the print-only form.
     let mut listing = false;
     let mut scan = args;
     while let Some(word) = scan.first() {
@@ -171,7 +172,7 @@ fn decl_ok(args: &[Word]) -> Result<()> {
         if !flag.starts_with('-') || flag == "-" || flag.starts_with('+') {
             break;
         }
-        if flag[1..].chars().any(|c| ['p', 'P', 'f', 'F'].contains(&c)) {
+        if flag[1..].chars().any(|c| ['f', 'F'].contains(&c)) {
             listing = true;
         }
         scan = &scan[1..];
@@ -184,7 +185,7 @@ fn decl_ok(args: &[Word]) -> Result<()> {
                 break;
             }
             ensure!(
-                !flag[1..].is_empty() && flag[1..].chars().all(|c| "ainrxgpPfF".contains(c)),
+                !flag[1..].is_empty() && flag[1..].chars().all(|c| "ainrxgfF".contains(c)),
                 "unsupported declaration arguments"
             );
             rest = &rest[1..];

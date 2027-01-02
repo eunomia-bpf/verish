@@ -4723,23 +4723,13 @@ fn declaration_builtins_bind_shell_variables_only() -> Result<()> {
         "f() { local -a items; echo done; }; f",
         "f() { local x; }; f",
         "export -x MY_FLAG=vi; echo done",
-        // Listing forms only print in-memory declarations or
-        // function definitions: no file, no tracked state.
-        "declare -p",
-        "declare -P",
+        // Function listing forms only print in-memory function
+        // definitions: no file, no tracked state.
         "declare -f",
         "declare -F",
-        "export -p",
         "export -f",
-        "readonly -p",
-        "typeset -p",
-        "declare -p PATH",
-        "declare -p count other",
         "declare -F f g",
-        "declare -ip count",
-        "declare -pf",
-        "f() { local -p; }; f",
-        "f() { local -p x; }; f",
+        "declare -if f",
     ] {
         assert_ne!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
@@ -4750,6 +4740,19 @@ fn declaration_builtins_bind_shell_variables_only() -> Result<()> {
     for code in [
         "export",
         "declare",
+        // Value listings print variable values, which the
+        // environment can supply, so they stay opaque.
+        "declare -p",
+        "declare -P",
+        "declare -p PATH",
+        "declare -p count other",
+        "declare -ip count",
+        "declare -pf",
+        "export -p",
+        "readonly -p",
+        "typeset -p",
+        "f() { local -p; }; f",
+        "f() { local -p x; }; f",
         "declare -p count=3",
         "declare -p 1x",
         "declare -p arr[0]",
