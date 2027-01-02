@@ -148,7 +148,7 @@ without quotes, and the checker refuses it if the value is empty or has a
 blank, `*`, `?`, `[` or a backslash, because Bash would split the value or
 match it with file names. Nested loops with the same variable stay opaque. So
 does a program that changes a variable that Bash or its tools read, such as
-`PATH`, `LD_PRELOAD`, `PYTHONPATH`, `RIPGREP_CONFIG_PATH`, `NODE_OPTIONS`, `NODE_PATH`, `GOCACHE`, `PS1`, `DISPLAY`, `NSS_CONFIG_DIR` or `http_proxy`, and arithmetic with a
+`PATH`, `LD_PRELOAD`, `PYTHONPATH`, `RIPGREP_CONFIG_PATH`, `NODE_OPTIONS`, `NODE_PATH`, `GOCACHE`, `DOCKER_HOST`, `PS1`, `DISPLAY`, `NSS_CONFIG_DIR` or `http_proxy`, and arithmetic with a
 variable that the program sets to anything but an unsigned integer. A `${!name}` indirect expansion
 is one generic word form: the checker follows the binding of `name`
 to the variable it names, so both bindings must be known; an unbound
