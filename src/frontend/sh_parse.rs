@@ -174,6 +174,19 @@ fn special_variable(name: &str) -> bool {
         "LOCALDOMAIN",
         "NETRC",
         "MAGIC",
+        // Runtime option variables: their value is a flag string
+        // that the interpreter passes to itself, so a change can
+        // preload a file or add a search path before the program
+        // runs, as with `NODE_OPTIONS`, `PERL5OPT`, `RUBYOPT` or
+        // `JAVA_TOOL_OPTIONS`.
+        "NODE_OPTIONS",
+        "PERL5OPT",
+        "PERL5DB",
+        "RUBYOPT",
+        "JAVA_TOOL_OPTIONS",
+        "JAVA_OPTS",
+        "MAVEN_OPTS",
+        "GRADLE_OPTS",
         "PAGER",
         "EDITOR",
         "VISUAL",

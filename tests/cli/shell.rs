@@ -4155,6 +4155,13 @@ fn changes_of_special_variables_stay_opaque() -> Result<()> {
         "export MAGIC=data; file data",
         "RIPGREP_CONFIG_PATH=data rg a data",
         "export RIPGREP_CONFIG_PATH=data; rg a data",
+        // These pass flags to a runtime, which can preload a file.
+        "NODE_OPTIONS=--require=./x node -e '1'",
+        "export NODE_OPTIONS=--require=./x; node -e '1'",
+        "PERL5OPT=-Mlib=./x perl -e '1'",
+        "RUBYOPT=-r./x ruby -e '1'",
+        "JAVA_TOOL_OPTIONS=-javaagent:./x.jar java -version",
+        "unset NODE_OPTIONS; node -e '1'",
         "for PATH in sub; do cat data; done",
         "unset PATH; cat data",
         "read PATH; cat data",
