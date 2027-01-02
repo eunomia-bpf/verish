@@ -3101,55 +3101,83 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         (op @ ("min" | "max" | "sorted"), [input], [kw]) if kw.arg.as_deref() == Some("key") => {
             reductions::keyed(op, input, &kw.value)
         }
-        // Keyword-only value arguments on pure builtins: `reverse`
-        // on `sorted`, `start` on `sum` and `enumerate`, `strict`
-        // on `zip`, and `ndigits` on `round`. A keyword value is an
-        // ordinary value expression, so it decides through the one
-        // generic `call_pure` rule alongside the positional
-        // arguments, exactly as the positional forms do — a read in
-        // any of them reaches the checker. Only the listed keyword
-        // of each builtin is accepted: `reverse` on `min`/`max`
-        // and any other keyword (a `key` combined with `reverse`,
-        // a `start` on `sorted`, a `default` on `min`, a `base` on
-        // `int`) stays opaque below. A duplicate keyword is a
-        // parse error in Python itself, and a `**` unpacking carries
-        // no name here. `key=` above keeps its narrower gate, so
-        // the keyword-value rule never claims a key. The `sorted`
-        // arm above owns `reverse` as a bool literal; a non-literal
+        // Keyword value arguments on pure builtins: `reverse` on
+        // `sorted`, `start` on `sum` and `enumerate`, `strict` on
+        // `zip`, `ndigits` on `round`, `base` on `int`, and
+        // `encoding` and `errors` on `bytes` and `bytearray` (with
+        // one source), plus `encoding`/`errors` with no source on
+        // `str`. Every keyword value is an ordinary value
+        // expression, so each decides through the one generic
+        // `call_pure` rule alongside the positional arguments,
+        // exactly as the positional forms do — a read in any of
+        // them reaches the checker. Only the listed keywords of
+        // each builtin are accepted: `reverse` on `min`/`max` and
+        // any other keyword (a `key` combined with `reverse`, a
+        // `start` on `sorted`, a `default` on `min`) stays opaque
+        // below. A duplicate keyword is a parse error in Python
+        // itself, and a `**` unpacking carries no name here.
+        // `key=` above keeps its narrower gate, so the
+        // keyword-value rule never claims a key. The `sorted` arm
+        // above owns `reverse` as a bool literal; a non-literal
         // flag and a `set(...)` iterable fall through to it, and
         // this arm takes the non-literal flag only.
-        (name, args, keywords)
-            if keywords.len() == 1
-                && value_keyword(name, keywords[0].arg.as_deref(), args.len())
-                && !is_set_input(name, args) =>
-        {
-            let mut lowered: Vec<Value> = args
-                .iter()
-                .map(|arg| value(bindings, arg))
-                .collect::<Result<Vec<_>>>()?;
-            lowered.push(value(bindings, &keywords[0].value)?);
+        (name, args, keywords) if !keywords.is_empty() && !is_set_input(name, args) => {
+            let lowered = keyword_values(bindings, name, args, keywords)?;
             Ok(Value::CallPure { args: lowered })
         }
         _ => bail!("unsupported Python call"),
     }
 }
 
-/// The one keyword-only value argument a pure builtin accepts, as a
-/// `(builtin, keyword, positional count)` triple: the value carries
-/// no effect of its own beyond the value expression it names. Every
-/// other pairing stays opaque, so this table is the only per-name
-/// fact for keyword forms, exactly as the arity table is for
-/// positional ones. `zip` alone takes no positional, as in its
-/// arity range; the others name the keyword's own argument.
-fn value_keyword(name: &str, keyword: Option<&str>, argc: usize) -> bool {
-    matches!(
-        (name, keyword, argc),
-        ("sorted", Some("reverse"), 1..)
-            | ("sum", Some("start"), 1..)
-            | ("enumerate", Some("start"), 1..)
-            | ("zip", Some("strict"), _)
-            | ("round", Some("ndigits"), 1..)
-    )
+/// The keyword values of a pure builtin, lowered through the one
+/// generic `call_pure` rule over the positional arguments and then
+/// the keyword values in source order. The name set and the
+/// positional count are the only per-name facts, exactly as the
+/// arity table is for positional forms; every other pairing, a
+/// `**` unpacking (its name is `None`), or a positional count
+/// outside the set's range stays opaque. `zip` alone takes any
+/// positional count, as in its arity range; `int` takes the
+/// string whose base `base` names; `bytes` and `bytearray` take
+/// the source `encoding` decodes, so `errors` needs `encoding`
+/// beside it; `str` takes no source here, only the encoding of
+/// the empty string it builds.
+fn keyword_values(
+    bindings: &Bindings,
+    name: &str,
+    args: &[Expr],
+    keywords: &[ast::Keyword],
+) -> Result<Vec<Value>> {
+    let names: Vec<Option<&str>> = keywords.iter().map(|kw| kw.arg.as_deref()).collect();
+    let ok = matches!(
+        (name, names.as_slice(), args.len()),
+        ("sorted", [Some("reverse")], 1..)
+            | ("sum", [Some("start")], 1..)
+            | ("enumerate", [Some("start")], 1..)
+            | ("zip", [Some("strict")], _)
+            | ("round", [Some("ndigits")], 1..)
+            | ("int", [Some("base")], 1)
+            | ("str", [Some("encoding")], 0)
+            | (
+                "str",
+                [Some("encoding"), Some("errors")] | [Some("errors"), Some("encoding")],
+                0
+            )
+            | ("bytes" | "bytearray", [Some("encoding")], 1)
+            | (
+                "bytes" | "bytearray",
+                [Some("encoding"), Some("errors")] | [Some("errors"), Some("encoding")],
+                1
+            )
+    );
+    ensure!(ok, "unsupported Python keyword");
+    let mut lowered: Vec<Value> = args
+        .iter()
+        .map(|arg| value(bindings, arg))
+        .collect::<Result<Vec<_>>>()?;
+    for kw in keywords {
+        lowered.push(value(bindings, &kw.value)?);
+    }
+    Ok(lowered)
 }
 
 /// Whether a `sorted` call's single input is a `set(...)` call, whose

@@ -82,6 +82,46 @@ fn python_keyword_only_values_decide_through_call_pure() -> Result<()> {
             r#"print(round(open("data").read(), ndigits=2))"#,
             json!({"e":"call_pure","args":[file.clone(), lit_other.clone()]}),
         ),
+        // `base` on `int` and `encoding`/`errors` on the
+        // conversions decide through the same rule, with the
+        // keyword values lowered in source order after the
+        // positional arguments.
+        (
+            r#"print(int(open("data").read(), base=open("base").read()))"#,
+            json!({"e":"call_pure","args":[file.clone(), json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"base"}})]}),
+        ),
+        (
+            r#"print(int(open("data").read(), base=2))"#,
+            json!({"e":"call_pure","args":[file.clone(), lit_other.clone()]}),
+        ),
+        (
+            r#"print(str(encoding=open("enc").read()))"#,
+            json!({"e":"call_pure","args":[json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"enc"}})]}),
+        ),
+        (
+            r#"print(str(encoding="utf-8", errors="strict"))"#,
+            json!({"e":"call_pure","args":[{"e":"lit_str","v":"utf-8"}, {"e":"lit_str","v":"strict"}]}),
+        ),
+        (
+            r#"print(str(errors="strict", encoding="utf-8"))"#,
+            json!({"e":"call_pure","args":[{"e":"lit_str","v":"strict"}, {"e":"lit_str","v":"utf-8"}]}),
+        ),
+        (
+            r#"print(bytes(open("data").read(), encoding=open("enc").read()))"#,
+            json!({"e":"call_pure","args":[file.clone(), json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"enc"}})]}),
+        ),
+        (
+            r#"print(bytes(open("data").read(), encoding="utf-8", errors="strict"))"#,
+            json!({"e":"call_pure","args":[file.clone(), {"e":"lit_str","v":"utf-8"}, {"e":"lit_str","v":"strict"}]}),
+        ),
+        (
+            r#"print(bytes(open("data").read(), errors="strict", encoding="utf-8"))"#,
+            json!({"e":"call_pure","args":[file.clone(), {"e":"lit_str","v":"strict"}, {"e":"lit_str","v":"utf-8"}]}),
+        ),
+        (
+            r#"print(bytearray(open("data").read(), encoding="utf-8"))"#,
+            json!({"e":"call_pure","args":[file.clone(), {"e":"lit_str","v":"utf-8"}]}),
+        ),
     ] {
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["expr"]["val"], expected, "{code}");
@@ -100,6 +140,25 @@ fn python_keyword_only_values_decide_through_call_pure() -> Result<()> {
         "print(zip(rows, **options))",
         "print(sorted(rows, start=0))",
         "print(round(rows, base=10))",
+        // A `base` without the string it parses, a second
+        // positional beside `base`, or an extra keyword stays
+        // opaque. So does an `encoding`/`errors` pair on a
+        // source `str` decodes, an `errors` without an
+        // `encoding`, or an `encoding` without a source on
+        // `bytes` and `bytearray`: each raises in CPython.
+        "print(int(base=2))",
+        "print(int(open('data').read(), 2, base=2))",
+        "print(int(open('data').read(), base=2, errors='strict'))",
+        "print(str(open('data').read(), encoding='utf-8'))",
+        "print(str(open('data').read(), encoding='utf-8', errors='strict'))",
+        "print(str(errors='strict'))",
+        "print(bytes(encoding='utf-8'))",
+        "print(bytes(open('data').read(), errors='strict'))",
+        "print(bytearray(open('data').read(), errors='strict'))",
+        "print(bytearray(encoding='utf-8'))",
+        "print(bytes(open('data').read(), encoding='utf-8', sep=' '))",
+        "print(float(open('data').read(), encoding='utf-8'))",
+        "print(ascii(open('data').read(), encoding='utf-8'))",
     ] {
         let tree = f.ast("py", code)?;
         assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
@@ -3982,7 +4041,6 @@ fn python_single_argument_value_conversions_decide_the_operand() -> Result<()> {
     // rebinding of a gated name stay opaque. A second argument
     // inside the arity is decided by the multi-argument rule below.
     for code in [
-        r#"print(int(open("data"), base=2))"#,
         r#"print(bytes(open("data"), 1, 2))"#,
         r#"print(dict(**rows))"#,
         r#"print(dict(open("data"), 1, 2))"#,
@@ -4133,7 +4191,6 @@ fn python_multi_argument_value_only_builtins_decide_every_argument() -> Result<(
         r#"print(pow(open("a").read(), 2, 3, 4))"#,
         r#"print(divmod(open("a").read()))"#,
         r#"print(round(open("a").read(), 2, 3))"#,
-        r#"print(int(open("a").read(), base=2))"#,
         r#"print(pow(open("a").read(), 2, mod=3))"#,
         r#"print(enumerate())"#,
         r#"print(enumerate(open("a").read(), 1, 2))"#,
@@ -4457,7 +4514,6 @@ fn python_bool_complex_bytes_bytearray_dict_zero_and_two_arg_decide_every_argume
         "for x in complex(open('a').read()):\n    print(x)",
         r#"print(bool(open("a").read(), True, 1))"#,
         r#"print(complex(1, 2, 3))"#,
-        r#"print(bytes(open("a").read(), encoding="utf-8"))"#,
         r#"print(bytearray(open("a").read(), 1, 2))"#,
         r#"print(dict(open("a").read(), fromkeys=[]))"#,
         r#"print(dict(**rows))"#,
