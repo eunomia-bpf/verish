@@ -4155,6 +4155,18 @@ fn changes_of_special_variables_stay_opaque() -> Result<()> {
         "export MAGIC=data; file data",
         "RIPGREP_CONFIG_PATH=data rg a data",
         "export RIPGREP_CONFIG_PATH=data; rg a data",
+        // These select code to load from a search path, or a
+        // config or credential file, or a host.
+        "RUBYLIB=./x ruby -e '1'",
+        "NODE_PATH=./x node -e '1'",
+        "CLASSPATH=./x java -version",
+        "PERL5LIB=./x perl -e '1'",
+        "KUBECONFIG=secret kubectl get pods",
+        "export KUBECONFIG=secret; kubectl get pods",
+        "AWS_PROFILE=secret aws s3 ls",
+        "PIP_CONFIG_FILE=secret pip install x",
+        "unset RUBYLIB; ruby -e '1'",
+        "for RUBYLIB in ./x; do ruby -e '1'; done",
         // These pass flags to a runtime, which can preload a file.
         "NODE_OPTIONS=--require=./x node -e '1'",
         "export NODE_OPTIONS=--require=./x; node -e '1'",
@@ -4188,6 +4200,7 @@ fn changes_of_special_variables_stay_opaque() -> Result<()> {
         assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
     for code in [
+        "MY_PATH=sub cat data",
         "LC_ALL=C FOO=bar cat data",
         "x=5; ((x++))",
         "for _ in a b; do cat data; done",
