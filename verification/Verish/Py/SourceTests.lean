@@ -99,6 +99,42 @@ private def rejects (src : String) : Bool := (translate src).isNone
 #guard accepts "import os\nprint(open(os.path.join('a', 'b')))" ["read w/a/b", "flow w/a/b __stdout__"]
 #guard accepts "import os\nprint(os.path.exists('data'))" ["read w/data", "flow w/data __stdout__"]
 #guard accepts "import os\nprint(os.path.isdir('d'))" ["read w/d", "flow w/d __stdout__"]
+-- Pure `os.path` value functions touch no file: every argument
+-- decides through the one generic `callPure` rule, so a read in any
+-- of them reaches the checker. A keyword, a wrong arity, a non-`os`
+-- or non-`path` receiver, a rebound `os`, a read in a guard, or a
+-- metadata or filesystem function stays refused.
+#guard accepts "import os\nprint(os.path.basename(open('data').read()))"
+  ["read w/data", "flow w/data __stdout__"]
+#guard accepts "import os\nprint(os.path.dirname(open('data').read()))"
+  ["read w/data", "flow w/data __stdout__"]
+#guard accepts "import os\nprint(os.path.normpath(open('data').read()))"
+  ["read w/data", "flow w/data __stdout__"]
+#guard accepts "import os\nprint(os.path.splitext(open('data').read()))"
+  ["read w/data", "flow w/data __stdout__"]
+#guard accepts "import os\nprint(os.path.relpath(open('data').read(), open('base').read()))"
+  ["read w/data", "read w/base", "flow w/data __stdout__", "flow w/base __stdout__"]
+#guard accepts "import os\nprint(os.path.relpath(open('data').read()))"
+  ["read w/data", "flow w/data __stdout__"]
+#guard accepts "import os\nprint(os.path.commonpath([open('data').read(), open('base').read()]))"
+  ["read w/data", "read w/base", "flow w/data __stdout__", "flow w/base __stdout__"]
+#guard accepts "import os\nprint(os.path.basename('a/b.txt'))" []
+#guard accepts "import os\nif os.path.basename('a/b'):\n    pass" []
+#guard rejects "import os\nif os.path.basename(open('data').read()):\n    pass"
+#guard rejects "import os\nprint(os.path.basename())"
+#guard rejects "import os\nprint(os.path.basename('a', 'b'))"
+#guard rejects "import os\nprint(os.path.basename(path='a'))"
+#guard rejects "import os\nprint(os.path.dirname())"
+#guard rejects "import os\nprint(os.path.normpath('a', 'b'))"
+#guard rejects "import os\nprint(os.path.splitext())"
+#guard rejects "import os\nprint(os.path.relpath())"
+#guard rejects "import os\nprint(os.path.commonpath())"
+#guard rejects "import os\nprint(os.path.commonpath(paths=[]))"
+#guard rejects "print(os.path.basename('a'))"
+#guard rejects "import os\nprint(os.other.basename('a'))"
+#guard rejects "import os\nos = 1\nprint(os.path.basename('a'))"
+#guard rejects "import os\nprint(os.path.split('a'))"
+#guard rejects "import os\nprint(os.path.getsize('data', 'other'))"
 #guard accepts "from pathlib import Path\nprint(Path('data').is_file())" ["read w/data", "flow w/data __stdout__"]
 #guard accepts "from pathlib import Path\np = Path('d') / 'f'\nprint(p.exists())" ["read w/d/f", "flow w/d/f __stdout__"]
 -- Directory enumeration reads the directory it enumerates, as `ls`

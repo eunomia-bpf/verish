@@ -3476,6 +3476,35 @@ fn method(
                 .collect::<Result<Vec<_>>>()?,
         });
     }
+    // Pure `os.path` value functions change only the value: every
+    // argument decides through the one generic `call_pure` rule, as
+    // for the value-argument string methods above. The table records
+    // only each function's arity, keyed on the `os.path` receiver as
+    // the join above is, and an `os` name bound by an earlier
+    // statement is not the module, so a rebound `os` stays opaque.
+    // Metadata and filesystem functions (`getsize`, `exists`, ...)
+    // read the path they name and keep their own gates.
+    let os_path_args = match method {
+        "basename" | "dirname" | "normpath" | "splitext" => Some((1, 1)),
+        "relpath" | "commonpath" => Some((1, usize::MAX)),
+        _ => None,
+    };
+    if let Some((lo, hi)) = os_path_args
+        && keywords.is_empty()
+        && (lo..=hi).contains(&args.len())
+        && let Expr::Attribute(module) = attr.value.as_ref()
+        && module.attr.as_str() == "path"
+        && let Expr::Name(module_name) = module.value.as_ref()
+        && module_name.id.as_str() == "os"
+        && !bindings.iter().any(|(name, _)| name == "os")
+    {
+        return Ok(Value::CallPure {
+            args: args
+                .iter()
+                .map(|arg| value(bindings, arg))
+                .collect::<Result<Vec<_>>>()?,
+        });
+    }
     if let Expr::Call(call) = attr.value.as_ref() {
         ensure!(call.keywords.is_empty(), "unsupported method receiver");
         if name(&call.func)? == "open" && method == "read" && args.is_empty() {
