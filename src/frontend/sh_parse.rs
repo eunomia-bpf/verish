@@ -169,6 +169,17 @@ fn special_variable(name: &str) -> bool {
         // `GOFLAGS`. The bare prefix matches the `PYTHON` and
         // `RUBY` families above.
         "GO",
+        // Runtime homes and tool configuration families: their
+        // value names the home, cache, module search path or
+        // configuration directory a later command reads, so a
+        // change selects other code or another identity, as with
+        // `LUA_PATH`, `DENO_DIR`, `HELM_CONFIG_HOME` or
+        // `ASDF_DATA_DIR`. The prefix stops at the underscore,
+        // so plain names such as `LUA`, `DENO` or `HELM` stay
+        // ordinary variables.
+        "LUA_", "DENO_", "RBENV_", "ASDF_", "MISE_", "VOLTA_", "HELM_", "YARN_", "PNPM_", "GITHUB_",
+        "GITLAB_", "ANT_", "SBT_", "GRADLE_", "KAFKA_", "ANDROID_", "FLUTTER_", "GHCUP_", "STACK_",
+        "OPAM_", "SDKMAN_", "WAYLAND_", "DBUS_", "PHP_",
     ];
     const NAMES: &[&str] = &[
         "_",
@@ -250,6 +261,16 @@ fn special_variable(name: &str) -> bool {
         "BUNDLE_GEMFILE",
         "BROWSER",
         "TERMINAL",
+        // Runtime homes and tool options named without an
+        // underscore: the value selects the home or flag string
+        // a later command uses, as with `OPAMROOT`, `M2_HOME` or
+        // `ANT_OPTS`.
+        "OPAMROOT",
+        "M2_HOME",
+        "ANT_OPTS",
+        "SBT_OPTS",
+        "KAFKA_OPTS",
+        "PRISMA_SCHEMA_ENGINE_BINARY",
         "PAGER",
         "EDITOR",
         "VISUAL",
