@@ -450,16 +450,25 @@ pub fn inspect(cmd: &str, args: &[Word]) -> Result<Option<Python>> {
     match cmd {
         name if super::native::supports(name) => return Ok(None),
         // `printf -v NAME` sets a variable, and it evaluates a subscript
-        // in the name, which can run a command.
-        "printf"
-            if args.first().is_some_and(|a| match a.literal() {
-                Ok(text) => text.starts_with("-v"),
-                Err(_) => args.len() > 2,
-            }) =>
-        {
-            bail!("unsupported printf arguments")
+        // in the name, which can run a command. The first word must be
+        // literal: a word that expands to a `-vNAME` spelling, such as
+        // `printf "$f" x` with `f=-vPATH`, would set that variable
+        // without passing the `special_variable` gate every other
+        // assignment goes through. A leading `-` on a literal first
+        // word is an option, not a format, so only `--` (which makes
+        // the next word a format) is accepted there.
+        "printf" => {
+            let Some(first) = args.first() else {
+                bail!("unsupported printf arguments")
+            };
+            let first = first.literal()?;
+            ensure!(
+                !first.starts_with('-') || first == "--",
+                "unsupported printf arguments"
+            );
+            return Ok(None);
         }
-        "printf" | "head" | "tail" | "cut" | "tr" | "pwd" | "ls" | "sort" | "uniq" => {
+        "head" | "tail" | "cut" | "tr" | "pwd" | "ls" | "sort" | "uniq" => {
             return Ok(None);
         }
         // `:` is the null builtin: it evaluates its words and exits 0,

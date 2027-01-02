@@ -4179,6 +4179,15 @@ fn changes_of_special_variables_stay_opaque() -> Result<()> {
         "read x; ((x))",
         "printf -v 'a[$(id)]' 1",
         "for f in -v; do printf \"$f\" 'a[$(id)]' 1; done",
+        // `-v` reached through a variable sets the named variable,
+        // bypassing the gate on every other assignment form.
+        "f='-vPATH'; printf \"$f\" x",
+        "f='-vPATH'; printf \"$f\" '%s' x",
+        "f='-vIFS'; printf \"$f\" x",
+        "f='-vPATH'; printf \"$f\" '%s' x; cat data",
+        "printf -v PATH '%s' x",
+        "printf -vPATH x",
+        "printf '-v' '%s' x",
         // Bash splits an argument where the body has no quotes.
         "g() { cat $1; }; g 'data other'",
         "g() { cat $@; }; g 'data other'",
@@ -4195,6 +4204,10 @@ fn changes_of_special_variables_stay_opaque() -> Result<()> {
         "g() { cat \"$1\"; }; g 'data other'",
         "for f in a; do cat $f; done; for f in b; do cat $f; done",
         "printf '%s' a",
+        // `--` ends the option list, so a dash-leading format is
+        // printed, not taken as `-v`.
+        "printf -- '-vPATH'",
+        "printf -- '%s' a",
     ] {
         assert_ne!(f.ast("sh", code)?["op"], "opaque", "{code}");
     }
