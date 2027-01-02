@@ -4292,6 +4292,21 @@ fn changes_of_special_variables_stay_opaque() -> Result<()> {
         "QT_PLUGIN_PATH=/x echo hi",
         "CARGO_TARGET_DIR=/x echo hi",
         "RUSTUP_TOOLCHAIN=x echo hi",
+        // These select the configuration directory, install root,
+        // toolchain home or library search path a later command
+        // reads, or pass flags to an archive tool.
+        "PHP_INI_SCAN_DIR=/x echo hi",
+        "export PHP_INI_SCAN_DIR=/x; echo hi",
+        "unset PHP_INI_SCAN_DIR; echo hi",
+        "for PHP_INI_SCAN_DIR in /x; do echo hi; done",
+        "read PHP_INI_SCAN_DIR; echo hi",
+        "((PHP_INI_SCAN_DIR = 1)); echo hi",
+        "BUN_INSTALL=/x echo hi",
+        "VOLTA_HOME=/x echo hi",
+        "AWKPATH=/x echo hi",
+        "AWKLIBPATH=/x echo hi",
+        "TAR_OPTIONS=--checkpoint=1 echo hi",
+        "GZIP=-9 echo hi",
         // These select the shell, interpreter or build-tool
         // environment a later command uses.
         "INPUTRC=/x echo hi",
@@ -4365,6 +4380,15 @@ fn changes_of_special_variables_stay_opaque() -> Result<()> {
         "CFLAGSX=1 cat data",
         "PS1x=1 cat data",
         "VIRTUAL_ENVS=1 cat data",
+        // Plain names that only share a head with an interpreter,
+        // tool-manager or archive selector stay ordinary.
+        "PHP=1 cat data",
+        "BUN=1 cat data",
+        "VOLTA=1 cat data",
+        "AWK=1 cat data",
+        "TAR=1 cat data",
+        "GZIPX=1 cat data",
+        "MAWKPAT=1 cat data",
         "x=5; ((x++))",
         "for _ in a b; do cat data; done",
         "for _ in a; do for _ in b; do cat data; done; done",

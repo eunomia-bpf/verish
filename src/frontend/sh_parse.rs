@@ -162,6 +162,13 @@ fn special_variable(name: &str) -> bool {
         // as `PIP`, `NPM` or `GH` stay ordinary variables.
         "PIP_", "NPM_", "UV_", "GH_", "PYENV_", "CONDA_", "AZURE_", "KRB5_", "SUDO_", "QT_",
         "CARGO_", "RUSTUP_", "NVM_",
+        // Interpreter and tool-manager families: their names select
+        // the configuration directory, install root or toolchain
+        // home a later command searches first, so a change selects
+        // other code or configuration, as with `PHP_INI_SCAN_DIR`,
+        // `BUN_INSTALL` or `VOLTA_HOME`. The underscore keeps plain
+        // names such as `PHP`, `BUN` or `VOLTA` ordinary.
+        "PHP_", "BUN_", "VOLTA_",
         // The Go family: every `GO...` name selects the build
         // cache, module proxy, toolchain root or flags a later
         // `go` command uses, so a change selects other code or
@@ -236,6 +243,16 @@ fn special_variable(name: &str) -> bool {
         "KUBECONFIG",
         "DOCKER_CONFIG",
         "XAUTHORITY",
+        // Awk library search paths and archive flag strings: their
+        // values name directories `awk` searches for library files
+        // it then runs, or flags `tar` and `gzip` pass to
+        // themselves, so a change selects other code or other
+        // files, as with `AWKPATH`, `AWKLIBPATH`, `TAR_OPTIONS`
+        // or `GZIP`.
+        "AWKPATH",
+        "AWKLIBPATH",
+        "TAR_OPTIONS",
+        "GZIP",
         "PKG_CONFIG_PATH",
         "MANPATH",
         "INFOPATH",
