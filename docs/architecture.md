@@ -571,8 +571,8 @@ lower through the one generic `call_pure` rule over their operand in both
 frontends: they carry no effect of their own, so only the operand's effects
 reach the checker. Multi-argument, value-only builtins join the same rule
 over every argument, under one argument-count range per name: `pow`,
-`divmod`, `isinstance`, `issubclass` and `getattr` take two or three,
-`hasattr` takes two, `round`, `int`, `float`, `str`, `sum` and `next` take one
+`isinstance`, `issubclass` and `getattr` take two or three,
+`divmod` and `hasattr` take two, `round`, `int`, `float`, `str`, `sum` and `next` take one
 or two, `min`, `max` and `zip` take at least one, `enumerate` takes
 one or two, `reversed`, `any`, `all`, `iter` and `ascii` take one, and
 `tuple` takes at most one. A count outside a name's range, a second
@@ -631,8 +631,12 @@ inside control flow stays opaque. An `assert` decides the test and, when present
 through the same rule. Python prints the message if the test fails, so
 the message also flows to standard output. `del name` drops the name's binding so a later
 use cannot resolve to a stale handle or path, and touches no file.
-Assignments, augmented assignments and `del` inside control flow, and
-`del` through a container, stay opaque. A `raise` decides its exception
+`del name[key]` on a plain data container lowers as an assignment of
+the same rule over the old value and the key, so the shared-object
+pass propagates the key's label to every name of the object.
+Assignments, augmented assignments and `del` inside control flow,
+and `del` through a file handle, a `Path`, a module, a nested
+receiver or a slice key, stay opaque. A `raise` decides its exception
 and cause, in that order, through the same generic rule, and both flow
 to standard output, because Python prints an exception that nothing
 catches. A call of a built-in exception, such as `ValueError(…)`, is a

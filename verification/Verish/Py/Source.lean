@@ -135,7 +135,10 @@ generic `callPure` rule over every argument, exactly as the
 single-argument forms do; the range is the only per-name fact,
 so a count outside it and keyword forms stay refused. -/
 def valueOnlyArity : String → Option (Nat × Nat)
-  | "pow" | "divmod" | "isinstance" | "issubclass" => some (2, 3)
+  | "pow" | "isinstance" | "issubclass" => some (2, 3)
+  -- `divmod` takes exactly two arguments; a third is a type error
+  -- in Python, not a modulus form as with `pow`.
+  | "divmod" => some (2, 2)
   | "hasattr" => some (2, 2)
   -- The three-argument form carries a default value, which
   -- decides through the same rule as the other arguments.
@@ -332,17 +335,87 @@ def constPath (Γ : Scope) : Nat → Ast → Option String
       | _, _ => none
     | _ => none
 
-/-- `open(p)` or `open(p, mode)` with constant arguments. -/
+/-- Whether an `open` option value is a literal: a number, a
+boolean, `None` or a string, with a unary minus on a numeric
+literal as the one signed spelling. The options carry no effect
+of their own, so a literal decides nothing; a non-literal would
+be a value the frontend cannot re-check, and stays refused. -/
+def openOptionLit : Ast → Bool
+  | .node .Constant (.const (.int _) :: _) _ => true
+  | .node .Constant (.const .true_ :: _) _ => true
+  | .node .Constant (.const .false_ :: _) _ => true
+  | .node .Constant (.const .none :: _) _ => true
+  | .node .Constant (.const (.str _) :: _) _ => true
+  | .node .Constant (.const (.bytes _) :: _) _ => true
+  | .node .UnaryOp [_, .node .Constant (.const (.int _) :: _) _] _ => true
+  | _ => false
+
+/-- Whether one `open` keyword is an accepted option: a literal
+`buffering`, a literal-string or `None` `encoding`, `errors` or
+`newline`, or a boolean or numeric `closefd`. `file` and `mode`
+are handled by the caller. -/
+def openOptionKw : Ast → Bool
+  | .node .keyword_ [.ident k, v] _ =>
+    match text k with
+    | "buffering" => openOptionLit v
+    | "encoding" | "errors" | "newline" =>
+      match v with
+      | .node .Constant (.const (.str _) :: _) _ => true
+      | .node .Constant (.const .none :: _) _ => true
+      | _ => false
+    | "closefd" =>
+      match v with
+      | .node .Constant (.const (.int _) :: _) _ => true
+      | .node .Constant (.const .true_ :: _) _ => true
+      | .node .Constant (.const .false_ :: _) _ => true
+      | _ => false
+    | _ => false
+  | _ => false
+
+/-- `open(file, mode, buffering, encoding, errors, newline, closefd)`
+with constant arguments, in either spelling of the first two
+slots. The path and the mode decide as before; the remaining
+options are literals only, so they decide nothing. A positional
+option past the mode, an unknown or duplicated keyword, or a
+`**` unpacking stays refused. -/
 def openCall (Γ : Scope) (n : Nat) : Ast → Option (String × String)
-  | .node .Call [.node .Name (.ident o :: _) _, .seq args, .seq []] _ =>
-    if text o != "open" then none else
-    match args with
-    | [p] => ((constStr Γ n p).bind plainPath).map (·, "r")
-    | [p, m] =>
+  | .node .Call [.node .Name (.ident o :: _) _, .seq args, .seq kws] _ =>
+    if text o != "open" || args.length > 2 then none else
+    -- Split the keyword list into the `file`/`mode` slots and the
+    -- effect-free options, rejecting any other or repeated name.
+    let rec split : List Ast → Option Ast → Option Ast → List String → Option (Option Ast × Option Ast × List String)
+      | [], p, m, seen => some (p, m, seen)
+      | (.node .keyword_ [.ident k, v] _ :: rest), p, m, seen =>
+        if seen.contains (text k) then none
+        else match text k with
+          | "file" => if p.isSome then none else split rest (some v) m (seen ++ [text k])
+          | "mode" => if m.isSome then none else split rest p (some v) (seen ++ [text k])
+          | "buffering" | "encoding" | "errors" | "newline" | "closefd" =>
+            if openOptionKw (.node .keyword_ [.ident k, v] none) then split rest p m (seen ++ [text k]) else none
+          | _ => none
+      | _, _, _, _ => none
+    match args, split kws none none [] with
+    | [p], some (none, none, _) => ((constStr Γ n p).bind plainPath).map (·, "r")
+    | [p], some (none, some mv, _) =>
+      match (constStr Γ n p).bind plainPath, (constStr Γ n mv).bind openMode with
+      | some p, some m => some (p, m)
+      | _, _ => none
+    | [p, m], some (none, none, _) =>
       match (constStr Γ n p).bind plainPath, (constStr Γ n m).bind openMode with
       | some p, some m => some (p, m)
       | _, _ => none
-    | _ => none
+    | [p, m], some (none, some mv, _) =>
+      -- `mode` given twice, once positionally and once by name.
+      none
+    | [], some (some pv, none, _) =>
+      match (constStr Γ n pv).bind plainPath with
+      | some p => some (p, "r")
+      | none => none
+    | [], some (some pv, some mv, _) =>
+      match (constStr Γ n pv).bind plainPath, (constStr Γ n mv).bind openMode with
+      | some p, some m => some (p, m)
+      | _, _ => none
+    | _, _ => none
   | _ => none
 
 /-- The file a method receiver denotes, when it is used with mode class `write`, as the
@@ -446,6 +519,12 @@ def kwValueNames : String → List String → Nat → Bool
   | "enumerate", ["start"], n => n ≥ 1
   | "zip", ["strict"], _ => true
   | "round", ["ndigits"], n => n ≥ 1
+  -- `pow` names its third argument `mod` only with exactly two
+  -- positionals, and `min`/`max` name a `default` only over one
+  -- positional iterable, as in CPython.
+  | "pow", ["mod"], 2 => true
+  | "min", ["default"], 1 => true
+  | "max", ["default"], 1 => true
   | "int", ["base"], 1 => true
   | "str", ["encoding"], 1 => true
   | "str", ["encoding", "errors"], 1 => true
@@ -486,15 +565,29 @@ def fixedCallback : Ast → Bool
 
 mutual
 /-- Whether an `open` call in a comprehension is a read-only open.
-A writable or mode-keyword open decides nothing, so the
-specialised gates keep refusing it. -/
+A writable open decides nothing, so the specialised gates keep
+refusing it, as does a `mode` keyword whose literal is not a
+read mode; an effect-free option keyword does not change the
+mode, and a literal `mode` of `r` or `rb` is read-only. -/
 def openIsRead : Ast → Bool
-  | .node .Call [.node .Name (.ident o :: _) _, .seq args, .seq []] _ =>
+  | .node .Call [.node .Name (.ident o :: _) _, .seq args, .seq kws] _ =>
     if text o != "open" then true
-    else match args with
-    | [_] => true
-    | [_, .node .Constant (.const (.str m) :: _) _] => text m == "r" || text m == "rb"
-    | _ => false
+    else
+      let modeOk := match args with
+        | _ :: (.node .Constant (.const (.str m) :: _) _) :: _ => text m == "r" || text m == "rb"
+        | _ :: _ :: _ => false
+        | _ => true
+      let kwOk := kws.all fun kw => match kw with
+        | .node .keyword_ [.ident k, v] _ =>
+          match text k with
+          | "mode" =>
+            match v with
+            | .node .Constant (.const (.str m) :: _) _ => text m == "r" || text m == "rb"
+            | _ => false
+          | "file" | "buffering" | "encoding" | "errors" | "newline" | "closefd" => true
+          | _ => false
+        | _ => false
+      args.length ≤ 2 && modeOk && kwOk
   | _ => true
 
 /-- Whether every name load in `e` is a target bound by an earlier
@@ -1373,19 +1466,27 @@ def stmts : Nat → Scope → List Ast → Nat → Bool → Option (Scope × Lis
       -- `del name` removes a name binding and touches no file. Drop the
       -- binding so a later use does not resolve to a stale file handle
       -- or path. `del name[key]` removes one entry from a plain data
-      -- container: the key is evaluated, so it decides through the one
-      -- generic `callPure` rule and the container binding is kept. A
-      -- file handle, a `Path`, a module or a nested receiver, or a
-      -- slice key, stays refused, so no read in the receiver or the
-      -- key is dropped.
+      -- container, so it changes the object the name refers to: lower
+      -- it as an assignment of the one generic `callPure` rule over
+      -- the old value and the key, exactly as an in-place mutator
+      -- does, so `updateShared` gives the key's label to every other
+      -- name of the object. A `del` inside a branch or a loop lowers
+      -- as an assignment there, which the checker's `isAssign` gate
+      -- drops, so it is refused below, as the Rust frontend's `branch`
+      -- gate does. A file handle, a `Path`, a module or a nested
+      -- receiver, or a slice key, stays refused, so no read in the
+      -- receiver or the key is dropped.
       | .node .Delete [.seq [.node .Name (.ident x :: _) _]] _ =>
-        some (Γ.filter fun p => p.1 != text x, [.expr .litOther])
+        if nested then none
+        else some (Γ.filter fun p => p.1 != text x, [.expr .litOther])
       | .node .Delete [.seq [.node .Subscript [.node .Name (.ident x :: _) _, key, _] _]] _ =>
-        match Γ.lookup (text x), key with
-        | some .data, .node .Slice _ _ => none
-        | some .data, _ =>
-          (expr Γ n key).map fun k => (Γ, [.expr (.callPure [.var (text x), k])])
-        | _, _ => none
+        if nested then none
+        else match Γ.lookup (text x), key with
+          | some .data, .node .Slice _ _ => none
+          | some .data, _ =>
+            (expr Γ n key).map fun k =>
+              (Γ, [.assign (text x) (.callPure [.var (text x), k])])
+          | _, _ => none
       -- `assert test` always evaluates the test; a message is evaluated
       -- only when the test fails. Decide both parts through the one
       -- generic `callPure` rule, the same over-approximation as the

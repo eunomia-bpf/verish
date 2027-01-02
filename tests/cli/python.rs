@@ -136,6 +136,91 @@ fn python_keyword_only_values_decide_through_call_pure() -> Result<()> {
 }
 
 #[test]
+fn python_float_complex_literals_and_keyword_defaults_decide_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let rows = json!({"e":"var","name":"rows"});
+    let lit_other = json!({"e":"lit_other"});
+    // A float or complex constant is fixed by the source, so it
+    // lowers to `lit_other` like an int, bool or None; reads in
+    // the surrounding call still reach the checker.
+    for (code, expected) in [
+        ("print(3.5)", lit_other.clone()),
+        (
+            "print(-2.5)",
+            json!({"e":"call_pure","args":[lit_other.clone()]}),
+        ),
+        ("print(1.5j)", lit_other.clone()),
+        (
+            "print(round(2.675, 2))",
+            json!({"e":"call_pure","args":[lit_other.clone(), lit_other.clone()]}),
+        ),
+        (
+            "print(2 + 3j)",
+            json!({"e":"binop","left":lit_other.clone(),"right":lit_other.clone()}),
+        ),
+        (
+            "print(3.5 + 1)",
+            json!({"e":"binop","left":lit_other.clone(),"right":lit_other.clone()}),
+        ),
+        (
+            "print(round(open(\"data\").read(), ndigits=2))",
+            json!({"e":"call_pure","args":[file.clone(), lit_other.clone()]}),
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["expr"]["val"], expected, "{code}");
+    }
+    let tree = f.ast("py", "x = 2.5")?;
+    assert_eq!(tree["stmts"][0]["expr"], lit_other);
+    // `pow` names `mod` and `min`/`max` name `default` over one
+    // positional iterable; every value decides through `call_pure`.
+    for (code, expected) in [
+        (
+            "print(pow(2, 3, mod=5))",
+            json!({"e":"call_pure","args":[lit_other.clone(), lit_other.clone(), lit_other.clone()]}),
+        ),
+        (
+            "print(pow(int(open(\"data\").read()), 2, mod=open(\"m\").read()))",
+            json!({"e":"call_pure","args":[
+                {"e":"call_pure","args":[file.clone()]},
+                lit_other.clone(),
+                {"e":"open","mode":"r","path":{"e":"lit_str","v":"m"}}
+            ]}),
+        ),
+        (
+            "print(min(rows, default=0))",
+            json!({"e":"call_pure","args":[rows.clone(), lit_other.clone()]}),
+        ),
+        (
+            "print(max(rows, default=open(\"data\").read()))",
+            json!({"e":"call_pure","args":[rows.clone(), file.clone()]}),
+        ),
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["expr"]["val"], expected, "{code}");
+    }
+    // Refusals: `mod` without two positionals or with a third
+    // positional, `default` over multiple positionals, `default`
+    // on another builtin, and a `**` unpacking.
+    for code in [
+        "print(pow(2, mod=5))",
+        "print(pow(2, 3, 5, mod=6))",
+        "print(pow(2, 3, mod=5, base=2))",
+        "print(min(1, 2, default=0))",
+        "print(max(default=0))",
+        "print(min(rows, default=0, key=len))",
+        "print(sum(rows, default=0))",
+        "print(next(iter(rows), default=0))",
+        "print(pow(2, 3, **opts))",
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
+
+#[test]
 fn python_data_reductions_keep_keyed_inputs() -> Result<()> {
     let f = Fixture::new()?;
     for op in ["min", "max", "sorted"] {
@@ -1522,6 +1607,15 @@ fn python_comprehensions_decide_every_part_through_call_pure() -> Result<()> {
     // free name or a non-read open anywhere in the comprehension.
     let tree = f.ast("py", "print([x for x in open('a', 'r')])")?;
     assert_ne!(tree["stmts"][0]["op"], "opaque");
+    // A read-only `mode` keyword or an effect-free option does not
+    // change the mode, so those forms decide as the positional one.
+    for code in [
+        "print([x for x in open('a', 'rb')])",
+        "print([x for x in open('a', mode='r')])",
+        "print([x for x in open('a', mode='rb', encoding='utf-8')])",
+    ] {
+        assert_ne!(f.ast("py", code)?["stmts"][0]["op"], "opaque", "{code}");
+    }
     for code in [
         "if [x for x in open('a', 'r')]:\n    print(1)",
         "for y in [x for x in open('a', 'r')]:\n    print(y)",
@@ -1530,8 +1624,8 @@ fn python_comprehensions_decide_every_part_through_call_pure() -> Result<()> {
         "print([x async for x in rows])",
         "print([x for x in rows])",
         "print([x for x in open('a', 'w')])",
-        "print([x for x in open('a', mode='r')])",
-        "print([x for x in open('a', 'rb')])",
+        "print([x for x in open('a', mode='w')])",
+        "print([x for x in open('a', mode='r+')])",
         "print([other for x in open('a')])",
     ] {
         let tree = f.ast("py", code)?;
@@ -1611,8 +1705,9 @@ fn python_line_counts_reject_unrepresented_dependencies() -> Result<()> {
         "all(x.strip() for x in data.splitlines(keepends=True))",
         "any(x.strip() for x in open('data', 'a'))",
         "any(x.strip() for x in open('data').read())",
-        "any(x.strip() for x in open('data', 'rb'))",
-        "any(x.strip() for x in open(path, mode='r'))",
+        "any(x.strip() for x in open('data', mode='r+'))",
+        "any(x.strip() for x in open('data', mode='w'))",
+        "any(x.strip() for x in open('data', encoding=open('enc').read()))",
     ] {
         let ast = f.ast("py", &format!("lines = 'a'.splitlines()\nprint({expr})"))?;
         let stmts = &ast["stmts"];
@@ -2545,7 +2640,6 @@ fn unsupported_file_report_operands_reject_the_whole_program() -> Result<()> {
     let f = Fixture::new()?;
     for expr in [
         r#"open("a","rb").read() == open("b","rb").read(1)"#,
-        r#"open("a","rb").read() == open("b","rb").read() == 1.5"#,
         r#"open("a","rb").read() == other()"#,
         r#"set(open("a")) - set(open("b","w"))"#,
         r#"set(open("a")) - set(open("b").read())"#,
@@ -2651,6 +2745,79 @@ fn counter_reports_reject_other_bindings_inputs_and_arguments() -> Result<()> {
             "opaque",
             "{statement}"
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn python_open_named_arguments_decide_through_the_open_gate() -> Result<()> {
+    let f = Fixture::new()?;
+    let path = json!({"e":"lit_str","v":"data"});
+    let open = |mode: &str| json!({"e":"open","mode":mode,"path":path.clone()});
+    let read = json!({"e":"path_read","path":path.clone()});
+    // `file` and `mode` in keyword form take the same slots as the
+    // positional spellings, and the effect-free options decide
+    // nothing: each form lowers to the same `open` node, so a read
+    // through a bound handle or an inline `.read()` reaches the
+    // checker exactly as the positional form does.
+    for code in [
+        r#"print(open(file="data").read())"#,
+        r#"print(open("data", mode="r").read())"#,
+        r#"print(open("data", encoding="utf-8").read())"#,
+        r#"print(open("data", errors="strict").read())"#,
+        r#"print(open("data", newline="").read())"#,
+        r#"print(open("data", buffering=1).read())"#,
+        r#"print(open("data", buffering=-1).read())"#,
+        r#"print(open("data", closefd=True).read())"#,
+        r#"print(open("data", "r", encoding="utf-8").read())"#,
+        r#"print(open("data", mode="r", encoding="utf-8", errors="replace").read())"#,
+        r#"print(open(file="data", mode="rb", buffering=0, encoding="utf-8", errors="strict", newline="", closefd=False).read())"#,
+    ] {
+        let mode = if code.contains("mode=\"rb\"") {
+            "rb"
+        } else {
+            "r"
+        };
+        assert_eq!(
+            f.ast("py", code)?["stmts"][0],
+            json!({"op":"expr","expr":{"e":"stdout","val":open(mode)}}),
+            "{code}"
+        );
+    }
+    let tree = f.ast(
+        "py",
+        r#"f = open("data", encoding="utf-8"); print(f.read())"#,
+    )?;
+    assert_eq!(
+        tree["stmts"][1],
+        json!({"op":"expr","expr":{"e":"stdout","val":read}})
+    );
+    let tree = f.ast(
+        "py",
+        r#"print(open("data", mode="w", encoding="utf-8").write("x"))"#,
+    )?;
+    assert_eq!(
+        tree["stmts"][0],
+        json!({"op":"expr","expr":{"e":"stdout","val":{
+            "e":"path_write","path":path,"val":{"e":"lit_str","v":"x"}
+        }}})
+    );
+    // An option value carrying a read, a non-literal mode, an
+    // unknown or duplicated slot, a positional option past the
+    // mode, or a `**` unpacking stays opaque.
+    for code in [
+        r#"print(open("data", unknown=1).read())"#,
+        r#"print(open("data", encoding=1).read())"#,
+        r#"print(open("data", encoding=open("enc").read()).read())"#,
+        r#"print(open("data", buffering=open("enc").read()).read())"#,
+        r#"print(open("data", "r", mode="r").read())"#,
+        r#"print(open("data", "r", 0).read())"#,
+        r#"print(open("data", mode=m).read())"#,
+        r#"print(open("data", closefd="yes").read())"#,
+        r#"print(open("data", **kw).read())"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert_eq!(tree["stmts"][0]["op"], "opaque", "{code}");
     }
     Ok(())
 }
@@ -3615,13 +3782,15 @@ fn assert_annotated_augmented_and_delete_decide_generic_shapes() -> Result<()> {
     assert_eq!(tree["stmts"].as_array().map(Vec::len), Some(1));
     let tree = f.ast("py", r#"f = open("data"); del f"#)?;
     assert_eq!(tree["stmts"][1]["op"], "expr");
-    // `del name[key]` on a plain data container decides the key
-    // through the one generic `call_pure` rule and keeps the
-    // container binding, so a later use still resolves to it.
+    // `del name[key]` on a plain data container lowers as an
+    // assignment of the one generic `call_pure` rule over the old
+    // value and the key, so the key's label reaches a later use of
+    // the container and `update_shared` gives it to every other
+    // name of the object.
     let tree = f.ast("py", r#"d = {}; del d[open("data").read()]; print(d)"#)?;
     assert_eq!(
         tree["stmts"][1],
-        json!({"op":"expr","expr":pure(json!([
+        json!({"op":"assign","var":"d","expr":pure(json!([
             {"e":"var","name":"d"}, file.clone()
         ]))})
     );
@@ -3677,6 +3846,13 @@ fn assert_annotated_augmented_and_delete_decide_generic_shapes() -> Result<()> {
             {"e":"var","name":"d"}, pure(json!([{"e":"lit_str","v":"k"}, file.clone()]))
         ]))})
     );
+    let tree = f.ast("py", "l = [0, 1, 2]\nm = l\ndel l[int(x)]\nprint(m)")?;
+    assert!(
+        tree["stmts"].as_array().is_some_and(|stmts| stmts
+            .contains(&json!({"op":"assign","var":"m","expr":pure(json!([
+            {"e":"var","name":"m"}, {"e":"var","name":"l"}]))}))),
+        "{tree}"
+    );
     // Refusals: tuple targets, bare annotations, non-name targets,
     // assignments inside control flow, deletes through a file
     // handle, a `Path`, a module, a nested receiver or a slice key,
@@ -3703,6 +3879,9 @@ fn assert_annotated_augmented_and_delete_decide_generic_shapes() -> Result<()> {
         "d = {}; d['k'] += 1; d[1:2] += 1",
         "d['k'] = 1",
         "f = open(\"data\"); f['k'] += 1",
+        "d = {}\nif True:\n    del d['k']",
+        "d = {}\nfor i in [1]:\n    del d['k']",
+        "d = {}\nif True:\n    del d",
     ] {
         let tree = f.ast("py", code)?;
         assert!(
@@ -4298,8 +4477,8 @@ fn python_multi_argument_value_only_builtins_decide_every_argument() -> Result<(
         r#"print(pow(open("a").read()))"#,
         r#"print(pow(open("a").read(), 2, 3, 4))"#,
         r#"print(divmod(open("a").read()))"#,
+        r#"print(divmod(open("a").read(), 2, 7))"#,
         r#"print(round(open("a").read(), 2, 3))"#,
-        r#"print(pow(open("a").read(), 2, mod=3))"#,
         r#"print(enumerate())"#,
         r#"print(enumerate(open("a").read(), 1, 2))"#,
         r#"print(reversed(open("a").read(), 1))"#,
@@ -4309,7 +4488,6 @@ fn python_multi_argument_value_only_builtins_decide_every_argument() -> Result<(
         r#"print(ascii(open("a").read(), 1))"#,
         r#"print(ascii(open("a").read(), encoding="utf-8"))"#,
         r#"ascii = 1"#,
-        r#"print(max(open("a").read(), default=1))"#,
         r#"pow = 1"#,
         r#"divmod = 1"#,
         r#"zip = 1"#,
