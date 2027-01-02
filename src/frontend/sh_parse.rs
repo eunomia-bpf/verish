@@ -26,6 +26,28 @@ pub enum Word {
         colon: bool,
         replacement: Box<Word>,
     },
+    /// A `${name:=word}` or `${name=word}` assign-default. `colon`
+    /// records the `:` form, which also treats an empty value as
+    /// unset. The assignment itself is unmodeled: the checker
+    /// tracks no bindings, so only the expanded value is decided,
+    /// and an unbound name stays undecided like the `:-` form.
+    /// The parser refuses a target it must not change, as it
+    /// does for assignments.
+    Assign {
+        name: String,
+        colon: bool,
+        replacement: Box<Word>,
+    },
+    /// A `${name:?word}` or `${name?word}` error expansion.
+    /// `colon` records the `:` form, which also treats an empty
+    /// value as unset. A usable value expands to itself; an
+    /// unusable one stays undecided, and the message word is
+    /// never evaluated.
+    Error {
+        name: String,
+        colon: bool,
+        message: Box<Word>,
+    },
     /// A `${name#pat}`, `${name##pat}`, `${name%pat}` or
     /// `${name%%pat}` trim. The pattern is a literal word only, so
     /// a single match length exists and the shortest and longest
@@ -289,6 +311,39 @@ fn special_variable(name: &str) -> bool {
 /// The names in the text of arithmetic commands.
 fn arith_names(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+}
+
+/// Every target of an assign-default (`${name:=word}` or
+/// `${name=word}`) in `w`, at any nesting, in order.
+fn assign_targets(w: &Word) -> Vec<String> {
+    fn go(w: &Word, out: &mut Vec<String>) {
+        match w {
+            Word::Assign {
+                name, replacement, ..
+            } => {
+                out.push(name.clone());
+                go(replacement, out);
+            }
+            Word::Default { replacement, .. }
+            | Word::Error {
+                message: replacement,
+                ..
+            } => {
+                go(replacement, out);
+            }
+            Word::Subst { replacement, .. } => go(replacement, out),
+            Word::Split(inner) => go(inner, out),
+            Word::Concat(parts) => {
+                for part in parts {
+                    go(part, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    go(w, &mut out);
+    out
 }
 
 /// Whether a tree has a loop that binds `var`.
@@ -2072,6 +2127,30 @@ impl Parser {
                 env_assigns,
                 embedded_py: _,
             } => {
+                // An assign-default writes its target when the
+                // value is unset (or empty under `:`). The
+                // checker tracks no bindings, so a write to a
+                // loop variable, `IFS`, a special variable or a
+                // name the program's arithmetic reads would let a
+                // later word decide from a value the tree does
+                // not keep, exactly as for an assignment prefix.
+                for word in std::iter::once(&cmd)
+                    .chain(args.iter())
+                    .chain(redirects.iter().map(|r| &r.target))
+                    .chain(env_assigns.iter().map(|(_, v)| v))
+                {
+                    for target in assign_targets(word) {
+                        ensure!(
+                            !self.loop_names.iter().any(|n| n == &target),
+                            "assign-default of a loop variable or IFS"
+                        );
+                        ensure!(
+                            !special_variable(&target)
+                                && !arith_names(&self.arith).any(|n| n == target),
+                            "assign-default of a variable that arithmetic, Bash or a tool uses"
+                        );
+                    }
+                }
                 // `python3 -` reads its program from stdin, so a
                 // heredoc on the command is the program: parse its
                 // body with the Python frontend, exactly as a
@@ -2401,6 +2480,8 @@ fn contains_positional(w: &Word) -> bool {
         Word::Split(word) => contains_positional(word),
         Word::Concat(parts) => parts.iter().any(contains_positional),
         Word::Default { replacement, .. } => contains_positional(replacement),
+        Word::Assign { replacement, .. } => contains_positional(replacement),
+        Word::Error { message, .. } => contains_positional(message),
         Word::Subst { replacement, .. } => contains_positional(replacement),
         _ => false,
     }
@@ -2475,6 +2556,24 @@ fn substitute(word: &Word, args: &[Word]) -> Result<Word> {
             colon: *colon,
             replacement: Box::new(substitute(replacement, args)?),
         }),
+        Word::Assign {
+            name,
+            colon,
+            replacement,
+        } => Ok(Word::Assign {
+            name: name.clone(),
+            colon: *colon,
+            replacement: Box::new(substitute(replacement, args)?),
+        }),
+        Word::Error {
+            name,
+            colon,
+            message,
+        } => Ok(Word::Error {
+            name: name.clone(),
+            colon: *colon,
+            message: Box::new(substitute(message, args)?),
+        }),
         Word::Subst {
             name,
             all,
@@ -2527,6 +2626,10 @@ fn mentions(word: &Word, var: &str) -> bool {
         Word::Default {
             name, replacement, ..
         } => name == var || mentions(replacement, var),
+        Word::Assign {
+            name, replacement, ..
+        } => name == var || mentions(replacement, var),
+        Word::Error { name, message, .. } => name == var || mentions(message, var),
         Word::Subst {
             name, replacement, ..
         } => name == var || mentions(replacement, var),

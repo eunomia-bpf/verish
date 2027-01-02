@@ -66,7 +66,9 @@ the snapshot. Their reports cannot authorize a subsequent launch. Each
 
 A word has one key, `lit` for literal text, `var` for a name, `concat` for
 a list of words or `opaque_word` for a reason. A `default` word carries a
-`name`, `use_default`, `colon` and `replacement` word; a `trim` word a
+`name`, `use_default`, `colon` and `replacement` word; an `assign`
+word a `name`, `colon` and `replacement` word; an `error` word a
+`name`, `colon` and `message` word; a `trim` word a
 `name`, `prefix`, `longest` and literal `pattern`; a `subst` word a
 `name`, `all` and literal `pattern` with a general `replacement` word;
 a `length` word a `name`; a `sub` word a `name`, integer `offset` and optional integer
@@ -74,7 +76,10 @@ a `length` word a `name`; a `sub` word a `name`, integer `offset` and optional i
 word a `name` whose value names the target variable. A `split` word
 has the word that has an expansion without quotes, and its value must be one
 word for Bash. The checker
-decides each expansion from the environment it binds. A redirect has a `kind`
+decides each expansion from the environment it binds. An `assign`
+expansion's assignment is unmodeled, so only its value is decided;
+an `error` expansion's message is never evaluated, and an unusable
+name stays undecided. A redirect has a `kind`
 of `in`, `out`, `append`, `err_out`, `err_append`, `err_merge`,
 `herestring`, `heredoc`, `fd_in`, `fd_out`, `fd_append`, `fd_herestring`,
 `fd_dup` or `fd_dup_out` and a
