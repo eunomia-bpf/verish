@@ -4292,6 +4292,16 @@ fn changes_of_special_variables_stay_opaque() -> Result<()> {
         "QT_PLUGIN_PATH=/x echo hi",
         "CARGO_TARGET_DIR=/x echo hi",
         "RUSTUP_TOOLCHAIN=x echo hi",
+        // These select the certificate database a TLS client
+        // verifies against, without the underscore in one name.
+        "NSS_CONFIG_DIR=/x curl https://x",
+        "NSS_CERT_DB_DIR=/x curl https://x",
+        "NSSDIR=/x curl https://x",
+        "export NSS_CONFIG_DIR=/x; curl https://x",
+        "unset NSSDIR; curl https://x",
+        "for NSS_CONFIG_DIR in /x; do curl https://x; done",
+        "read NSSDIR; curl https://x",
+        "((NSS_CERT_DB_DIR = 1)); curl https://x",
         // These select the shell, interpreter or build-tool
         // environment a later command uses.
         "INPUTRC=/x echo hi",
@@ -4358,6 +4368,9 @@ fn changes_of_special_variables_stay_opaque() -> Result<()> {
         // selector family stay ordinary variables.
         "PS=1 cat data",
         "PIP=1 cat data",
+        "NSS=1 cat data",
+        "NSSDIR2=1 cat data",
+        "NSSX=1 cat data",
         "NPM=1 cat data",
         "GH=1 cat data",
         "DISPLAYS=1 cat data",

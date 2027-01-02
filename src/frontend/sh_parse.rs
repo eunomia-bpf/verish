@@ -162,6 +162,11 @@ fn special_variable(name: &str) -> bool {
         // as `PIP`, `NPM` or `GH` stay ordinary variables.
         "PIP_", "NPM_", "UV_", "GH_", "PYENV_", "CONDA_", "AZURE_", "KRB5_", "SUDO_", "QT_",
         "CARGO_", "RUSTUP_", "NVM_",
+        // The NSS family selects the certificate database a TLS
+        // client verifies against, as with `NSS_CERT_DB_DIR` or
+        // `NSS_CONFIG_DIR`. The prefix stops at the underscore,
+        // so the bare `NSS` stays an ordinary variable.
+        "NSS_",
         // The Go family: every `GO...` name selects the build
         // cache, module proxy, toolchain root or flags a later
         // `go` command uses, so a change selects other code or
@@ -197,6 +202,9 @@ fn special_variable(name: &str) -> bool {
         "LOCALDOMAIN",
         "NETRC",
         "MAGIC",
+        // `NSSDIR` names the same NSS database directory without
+        // the underscore, so it is one exact name, not a prefix.
+        "NSSDIR",
         "INPUTRC",
         "DISPLAY",
         "VIRTUAL_ENV",
