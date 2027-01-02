@@ -94,14 +94,30 @@ def stripGrepFilters : List String → List String
       stripGrepFilters (v :: rest)
     else a :: stripGrepFilters (v :: rest)
 
-/-- `grep`/`rg` file operands.  With `-e`/`-f` every non-flag is a file;
-without them the first non-flag is the pattern.  `--include`/`--exclude`
-patterns name no file, so they are stripped first. -/
+/-- `grep`/`rg` file operands, scanning in position.  The value of `-e`
+is a pattern, never a file, even when it looks like a flag; the value
+of `-f` names a pattern file, which the gate refuses, and the values
+of `-m`/`-A`/`-B`/`-C` are counts.  After `--`, the first word is the
+pattern and the rest are files.  Without `-e` or `-f`, the first
+non-flag word is the pattern. -/
+def grepFilesAux (hasPattern : Bool) : List String → List String
+  | [] => []
+  | "--" :: rest => if hasPattern then rest else rest.drop 1
+  | "-e" :: _ :: rest => grepFilesAux true rest
+  | "-f" :: _ :: rest => grepFilesAux true rest
+  | "-m" :: _ :: rest => grepFilesAux hasPattern rest
+  | "-A" :: _ :: rest => grepFilesAux hasPattern rest
+  | "-B" :: _ :: rest => grepFilesAux hasPattern rest
+  | "-C" :: _ :: rest => grepFilesAux hasPattern rest
+  | a :: rest =>
+    if a.startsWith "-" then grepFilesAux hasPattern rest
+    else if hasPattern then a :: grepFilesAux hasPattern rest
+    else grepFilesAux true rest
+
+/-- `grep`/`rg` file operands.  `--include`/`--exclude` patterns name
+no file, so they are stripped first. -/
 def grepFiles (args : List String) : List String :=
-  let stripped := stripGrepFilters args
-  let rest := operandsSkipping grepValueFlags stripped
-  if stripped.contains "-e" || stripped.contains "-f" then rest
-  else rest.drop 1
+  grepFilesAux false (stripGrepFilters args)
 
 /-- The value of the `-t` option of `cp`/`mv`, if present. -/
 def targetDir (args : List String) : Option String :=
@@ -637,6 +653,34 @@ def optionsOk (plain apart joined : String) (dash : Bool) : List String → Bool
     | '-' :: cs => clusterOk plain joined cs && optionsOk plain apart joined dash rest
     | _ => optionsOk plain apart joined dash rest
 
+/-- `grep`/`rg` options, in position.  The value of `-e` is a pattern,
+so it is accepted in any form, including one that looks like a flag;
+the values of `-m`/`-A`/`-B`/`-C` must be plain or numeric, and `-f`
+stays refused because it names a file.  After `--`, the first word is
+the pattern unless `-e` already supplied one, and the rest are files,
+so only a dash-leading file stays refused. -/
+def grepOptionsOk (plain : String) (hasPattern : Bool) : List String → Bool
+  | [] => true
+  | ["-e"] | ["-f"] | ["-m"] | ["-A"] | ["-B"] | ["-C"] => false
+  | "--" :: rest =>
+    match rest with
+    | [] => false
+    | _ :: files =>
+      (if hasPattern then rest else files).all fun b => !b.startsWith "-"
+  | "-e" :: _ :: rest => grepOptionsOk plain true rest
+  | "-f" :: _ :: _ => false
+  | "-m" :: v :: rest => valueOk 'm' v && grepOptionsOk plain hasPattern rest
+  | "-A" :: v :: rest => valueOk 'A' v && grepOptionsOk plain hasPattern rest
+  | "-B" :: v :: rest => valueOk 'B' v && grepOptionsOk plain hasPattern rest
+  | "-C" :: v :: rest => valueOk 'C' v && grepOptionsOk plain hasPattern rest
+  | a :: rest =>
+    if a.startsWith "--" then false
+    else match a.toList with
+      | ['-'] => false
+      | ['-', c] => plain.contains c && grepOptionsOk plain hasPattern rest
+      | '-' :: cs => clusterOk plain "ABCm" cs && grepOptionsOk plain hasPattern rest
+      | _ => grepOptionsOk plain hasPattern rest
+
 /-- `find` actions the specification does not describe: commands run per
 matched path (`-exec`, `-execdir`, `-ok`, `-okdir`) and actions writing a
 named file (`-fprintf`, `-fls`, `-fprint0`).  These are refused; the
@@ -1093,9 +1137,9 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "uniq" => optionsOk "cdDiuz" "fsw" "fsw" false args
   | "grep" =>
     let plain := "abcEFGhHiILlnoPqsvwxyzZ0123456789"
-    grepFiltersOk args && optionsOk
+    grepFiltersOk args && grepOptionsOk
       (if (grepFiles args).isEmpty then plain else plain ++ "rR")
-      "eABCm" "ABCm" false (stripGrepFilters args)
+      false (stripGrepFilters args)
   | "find" => findActionOk args
   | "awk" => awkOptionsOk args
   | "sed" => optionsOk "ni" "e" "" true args && sedInPlaceOk args &&
@@ -1184,7 +1228,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
       !(args.filter (fun a => !a.startsWith "-")).isEmpty &&
         optionsOk "cFilnosvwx" "eABCm" "ABCm" false (args.filter (· != "--files"))
     else !(grepFiles args).isEmpty &&
-      optionsOk "cFilnosvwx" "eABCm" "ABCm" false args
+      grepOptionsOk "cFilnosvwx" false args
   | _ => true
 
 /-- Does `cmd args` have an audited specification?  Unknown commands and
