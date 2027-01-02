@@ -3836,6 +3836,76 @@ fn assert_annotated_augmented_and_delete_decide_generic_shapes() -> Result<()> {
 }
 
 #[test]
+fn python_item_assignment_decides_container_key_and_value_through_call_pure() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = json!({"e":"open","mode":"r","path":{"e":"lit_str","v":"data"}});
+    let pure = |args: Value| json!({"e":"call_pure","args":args});
+    // An item assignment decides the container, the key and the
+    // value through the one generic `call_pure` rule, and keeps
+    // the container binding, so a later use still resolves to it.
+    let tree = f.ast("py", r#"d = {}; d["k"] = 1; print(d)"#)?;
+    assert_eq!(
+        tree["stmts"][1],
+        json!({"op":"assign","var":"d","expr":pure(json!([
+            {"e":"var","name":"d"},
+            {"e":"lit_str","v":"k"},
+            {"e":"lit_other"}
+        ]))})
+    );
+    assert_eq!(
+        tree["stmts"][2]["expr"],
+        json!({"e":"stdout","val":{"e":"var","name":"d"}})
+    );
+    // A read in the key or the value reaches the checker.
+    let tree = f.ast(
+        "py",
+        r#"d = {}; d[open("data").read()] = open("data").read(); print(d)"#,
+    )?;
+    assert_eq!(
+        tree["stmts"][1],
+        json!({"op":"assign","var":"d","expr":pure(json!([
+            {"e":"var","name":"d"}, file.clone(), file.clone()
+        ]))})
+    );
+    // An augmented item assignment decides the same three parts.
+    let tree = f.ast("py", r#"l = [1]; l[0] += open("data").read(); print(l)"#)?;
+    assert_eq!(
+        tree["stmts"][1],
+        json!({"op":"assign","var":"l","expr":pure(json!([
+            {"e":"var","name":"l"}, {"e":"lit_other"}, file.clone()
+        ]))})
+    );
+    // The shell-embedded frontend lowers the same statements.
+    let code = r#"d = {}; d["k"] = 1; print(d)"#;
+    assert_eq!(
+        f.ast("sh", &format!("python3 -c '{code}'"))?["embedded_py"],
+        f.ast("py", code)?
+    );
+    // Refusals: a slice key, a file handle, a `Path`, a module, a
+    // nested receiver, an unbound name and an assignment inside
+    // control flow.
+    for code in [
+        r#"d = {}; d[1:2] = 1"#,
+        r#"f = open("data"); f[0] = 1"#,
+        "from pathlib import Path; p = Path('d'); p[0] = 1",
+        "import os; os[0] = 1",
+        r#"d = {}; d["a"]["b"] = 1"#,
+        "d[0] = 1",
+        "if True:\n    d = {}\n    d[0] = 1",
+        r#"l = [1]; l[0:1] += [2]"#,
+    ] {
+        let tree = f.ast("py", code)?;
+        assert!(
+            tree["stmts"]
+                .as_array()
+                .is_some_and(|stmts| stmts.iter().any(|s| s["op"] == "opaque")),
+            "{code}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn python_try_decides_every_part_against_entry_bindings() -> Result<()> {
     let f = Fixture::new()?;
     let read = |file: &str| json!({"e":"open","mode":"r","path":{"e":"lit_str","v":file}});
