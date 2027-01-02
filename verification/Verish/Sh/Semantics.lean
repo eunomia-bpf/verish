@@ -543,7 +543,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend" | "umask" | "ulimit"
   | "dirs"
   | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" | "trap"
-  | "alias" | "unalias" | "history" | "times" | "getopts" | "kill" => []
+  | "alias" | "unalias" | "history" | "times" | "getopts" | "kill" | "complete" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -1033,6 +1033,19 @@ def enableOk : List String → Bool
   | ["-a"] => true
   | _ => false
 
+/-- A `complete` report: `-p` (print the completion specification
+for every command, or for one or more named commands) or `-a`
+(list every command with a completion specification). The forms
+that install a specification (`-F`, `-c`, `-C`, `-f`, `-d` or
+`-e`) change which names a later completion expands, and a bare
+`complete` prints nothing useful, so all stay refused, as do
+flag-like names and extra operands. -/
+def completeOk : List String → Bool
+  | ["-p"] => true
+  | ["-a"] => true
+  | "-p" :: rest => !rest.isEmpty && rest.all fun a => !a.isEmpty && !a.startsWith "-"
+  | _ => false
+
 /-- A `trap` report: `-p` (list every trap, or the one for a
 single signal name or number) or `-l` (list the signal names
 and numbers). Installing a handler, deleting one with an
@@ -1301,6 +1314,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "help" => helpOk args
   | "shopt" => shoptOk args
   | "enable" => enableOk args
+  | "complete" => completeOk args
   | "trap" => trapOk args
   | "bind" => bindOk args
   | "fc" => fcOk args
@@ -1439,7 +1453,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
   | "fg" | "bg" | "suspend" | "umask" | "ulimit" | "dirs"
   | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" | "trap"
-  | "alias" | "unalias" | "history" | "times" | "getopts" | "kill" => true
+  | "alias" | "unalias" | "history" | "times" | "getopts" | "kill" | "complete" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -2397,6 +2411,34 @@ theorem cmdEvents_shopt_set :
 theorem cmdEvents_enable_a :
     cmdEvents ["w"] "enable" ["-a"] = some [] := by
   simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, enableOk]
+
+theorem cmdEvents_complete_p :
+    cmdEvents ["w"] "complete" ["-p"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, completeOk]
+
+theorem cmdEvents_complete_p_names :
+    cmdEvents ["w"] "complete" ["-p", "cd", "ls"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, completeOk]
+
+theorem cmdEvents_complete_a :
+    cmdEvents ["w"] "complete" ["-a"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, completeOk]
+
+theorem cmdEvents_complete_bare :
+    cmdEvents ["w"] "complete" [] = none := by
+  simp [cmdEvents, toolOptionsOk, completeOk]
+
+theorem cmdEvents_complete_function :
+    cmdEvents ["w"] "complete" ["-F", "fn", "cd"] = none := by
+  simp [cmdEvents, toolOptionsOk, completeOk]
+
+theorem cmdEvents_complete_files :
+    cmdEvents ["w"] "complete" ["-f", "cd"] = none := by
+  simp [cmdEvents, toolOptionsOk, completeOk]
+
+theorem cmdEvents_complete_p_flag_like :
+    cmdEvents ["w"] "complete" ["-p", "-x"] = none := by
+  simp [cmdEvents, toolOptionsOk, completeOk]
 
 theorem cmdEvents_trap_p :
     cmdEvents ["w"] "trap" ["-p"] = some [] := by
