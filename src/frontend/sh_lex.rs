@@ -437,6 +437,102 @@ fn digit_value(c: char, base: u32) -> Option<u32> {
     (v < base).then_some(v)
 }
 
+/// Capture the raw body of a `$( … )` command substitution, whose
+/// opening `$(` is already consumed: parentheses, quotes, escapes
+/// and backticks are balanced, and a `$(( … ))` arithmetic
+/// expansion inside the body is skipped whole, so a `)` inside
+/// either never ends the body. The closing `)` is consumed. A
+/// nested `$( … )` inside the body is captured with the same
+/// balance, so the body can itself contain substitutions.
+fn cmdsubst_body(chars: &mut Peekable<Chars<'_>>) -> Result<String> {
+    let mut body = String::new();
+    let mut depth = 1i32;
+    while let Some(&ch) = chars.peek() {
+        match ch {
+            '\\' => {
+                body.push(ch);
+                chars.next();
+                match chars.next() {
+                    Some(esc) => body.push(esc),
+                    None => bail!("unterminated command substitution"),
+                }
+            }
+            '\'' | '"' => {
+                let quote = ch;
+                body.push(ch);
+                chars.next();
+                let mut closed = false;
+                while let Some(&qch) = chars.peek() {
+                    body.push(qch);
+                    chars.next();
+                    if qch == quote {
+                        closed = true;
+                        break;
+                    }
+                }
+                ensure!(closed, "unterminated command substitution");
+            }
+            '`' => {
+                let tick = backtick_body(chars)?;
+                body.push('`');
+                body.push_str(&tick);
+                body.push('`');
+            }
+            '(' => {
+                depth += 1;
+                body.push(ch);
+                chars.next();
+            }
+            ')' => {
+                depth -= 1;
+                chars.next();
+                if depth == 0 {
+                    return Ok(body);
+                }
+                body.push(')');
+            }
+            _ => {
+                body.push(ch);
+                chars.next();
+            }
+        }
+    }
+    bail!("unterminated command substitution")
+}
+
+/// Capture the raw body of a backtick command substitution, whose
+/// opening backtick is already consumed. Inside, a backslash
+/// escapes only the backtick, the dollar and the backslash, so a
+/// `\n` keeps its backslash; the closing backtick is consumed.
+fn backtick_body(chars: &mut Peekable<Chars<'_>>) -> Result<String> {
+    let mut body = String::new();
+    while let Some(&ch) = chars.peek() {
+        match ch {
+            '\\' if chars
+                .clone()
+                .nth(1)
+                .is_some_and(|c| c == '`' || c == '$' || c == '\\') =>
+            {
+                body.push(ch);
+                chars.next();
+                if let Some(escaped) = chars.next() {
+                    body.push(escaped);
+                }
+            }
+            '`' => {
+                chars.next();
+                ensure!(!body.is_empty(), "unterminated command substitution");
+                return Ok(body);
+            }
+            _ => {
+                body.push(ch);
+                chars.next();
+            }
+        }
+    }
+    bail!("unterminated command substitution")
+}
+
 /// Skip each backslash-newline here. Bash removes them before it
 /// reads tokens.
 fn skip_continuations(chars: &mut Peekable<Chars<'_>>) {
@@ -452,9 +548,13 @@ fn variable(chars: &mut Peekable<Chars<'_>>) -> Result<Word> {
     skip_continuations(chars);
     if chars.next_if_eq(&'(').is_some() {
         // `$((` opens an arithmetic expansion, not a command
-        // substitution: `$(` followed by anything else is opaque.
-        ensure!(chars.next_if_eq(&'(').is_some(), "unsupported expansion");
-        return arithmetic(chars);
+        // substitution.
+        if chars.next_if_eq(&'(').is_some() {
+            return arithmetic(chars);
+        }
+        // `$( … )`: the parser resolves the body only where the
+        // substituted value is discarded, an assignment value.
+        return cmdsubst_body(chars).map(Word::CmdSubst);
     }
     if let Some(c) = chars.next_if(|c| *c == '@' || *c == '*') {
         // `$@` and `$*`: every positional parameter. Function-call
@@ -1178,7 +1278,11 @@ fn word_inner(
                     other => other,
                 });
             }
-            (_, '`') => bail!("command substitution"),
+            (_, '`') => {
+                flush(&mut lit, &mut parts);
+                *expands |= quote.is_none();
+                parts.push(Word::CmdSubst(backtick_body(chars)?));
+            }
             (_, '\\') => {
                 plain = false;
                 let escaped = chars

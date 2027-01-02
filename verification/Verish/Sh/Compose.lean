@@ -159,8 +159,10 @@ theorem evalSh_simple {cwd : NormPath} {cmd : String} {args : List String}
       (rs.map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) envs emb) rs = some pe)
     (hse : simpleEvents cwd cmd args rs = some se)
     (hcd : cmd ≠ "cd" ∧ cmd ≠ "pushd")
-    (hok : procSubstOk (.lit cmd) (args.map .lit)
-      (rs.map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) envs = true) :
+    (hok : (procSubstOk (.lit cmd) (args.map .lit)
+      (rs.map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) envs &&
+      cmdSubstOk (.lit cmd) (args.map .lit)
+        (rs.map fun r => (⟨r.1, Word.lit r.2⟩ : Redir))) = true) :
     evalSh [] cwd (.simple (.lit cmd) (args.map .lit)
       (rs.map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) envs emb) = some (se ++ pe) := by
   have hc : evalWord [] (.lit cmd) = some cmd := by simp [evalWord]
@@ -240,7 +242,9 @@ theorem evalSh_simple_write {cmd : String} {args : List String} {cevs : List OsE
     {k : RedirKind} {path : String}
     (hk : k = .outRedir ∨ k = .append ∨ k = .errOut ∨ k = .errAppend)
     (hn : path ≠ "/dev/null") (hcd : cmd ≠ "cd" ∧ cmd ≠ "pushd")
-    (hcmd : cmd ≠ procSubstSentinel) (hpath : path ≠ procSubstSentinel) :
+    (hcmd : cmd ≠ procSubstSentinel) (hpath : path ≠ procSubstSentinel)
+    (hcmds : cmd ≠ "\x00cmdsubst") (hpaths : ∀ a ∈ args, a ≠ "\x00cmdsubst")
+    (hpath' : path ≠ "\x00cmdsubst") :
     ∃ τ, evalSh [] cwd (.simple (.lit cmd) (args.map .lit)
         [⟨k, .lit path⟩] [] none) = some τ ∧ .write (joinPath cwd path) ∈ τ := by
   obtain ⟨τ, hτ, hmem⟩ := simpleEvents_write_mem hc hk hn
@@ -249,7 +253,21 @@ theorem evalSh_simple_write {cmd : String} {args : List String} {cevs : List OsE
     (by
       have h1 : cmd ≠ procSubstSentinel := hcmd
       have h2 : path ≠ procSubstSentinel := hpath
-      simp [procSubstOk, isProcSubstWord, h1, h2])
+      have hcs : cmdSubstOk (.lit cmd) (args.map .lit)
+          ([(k, path)].map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) = true :=
+        cmdSubstOk_of_ne hcmds hpaths (fun r hr => by
+          obtain rfl : r = (k, path) := List.mem_singleton.mp hr
+          exact hpath')
+      show ((!isProcSubstWord (.lit cmd) &&
+          !([⟨k, .lit path⟩] : List Redir).any (fun r => isProcSubstWord r.target) &&
+          !(([] : List (String × Word)).any (fun kv => isProcSubstWord kv.2))) &&
+        cmdSubstOk (.lit cmd) (args.map .lit)
+          ([(k, path)].map fun r => (⟨r.1, Word.lit r.2⟩ : Redir))) = true
+      have hcmd' : (cmd == procSubstSentinel) = false := by simp [h1]
+      have hpath' : (path == procSubstSentinel) = false := by simp [h2]
+      simp only [isProcSubstWord_lit, hcmd', hpath',
+        List.any_cons, List.any_nil, Bool.not_false, Bool.and_true]
+      exact hcs)
 
 /-- The write of a redirected literal command is in its summary. -/
 theorem analyzeSh_simple_write {cmd : String} {args : List String} {cevs : List OsEvent}
@@ -257,10 +275,12 @@ theorem analyzeSh_simple_write {cmd : String} {args : List String} {cevs : List 
     {k : RedirKind} {path : String}
     (hk : k = .outRedir ∨ k = .append ∨ k = .errOut ∨ k = .errAppend)
     (hn : path ≠ "/dev/null") (hcd : cmd ≠ "cd" ∧ cmd ≠ "pushd")
-    (hcmd : cmd ≠ procSubstSentinel) (hpath : path ≠ procSubstSentinel) :
+    (hcmd : cmd ≠ procSubstSentinel) (hpath : path ≠ procSubstSentinel)
+    (hcmds : cmd ≠ "\x00cmdsubst") (hpaths : ∀ a ∈ args, a ≠ "\x00cmdsubst")
+    (hpath' : path ≠ "\x00cmdsubst") :
     EventMem (analyzeSh [] cwd (.simple (.lit cmd) (args.map .lit)
         [⟨k, .lit path⟩] [] none)) (.write (joinPath cwd path)) := by
-  obtain ⟨τ, hτ, hmem⟩ := evalSh_simple_write hc hk hn hcd hcmd hpath
+  obtain ⟨τ, hτ, hmem⟩ := evalSh_simple_write hc hk hn hcd hcmd hpath hcmds hpaths hpath'
   exact analyzeSh_eventMem hτ hmem
 
 /-- A redirected write of a secret read is rejected by a policy that
@@ -272,6 +292,8 @@ theorem analyzeSh_simple_write_rejected {cmd : String} {args : List String}
     (hn : path ≠ "/dev/null") (hcd : cmd ≠ "cd" ∧ cmd ≠ "pushd")
     (hmem : .read (joinPath cwd src) ∈ cevs)
     (hcmd : cmd ≠ procSubstSentinel) (hpath : path ≠ procSubstSentinel)
+    (hcmds : cmd ≠ "\x00cmdsubst") (hpaths : ∀ a ∈ args, a ≠ "\x00cmdsubst")
+    (hpath' : path ≠ "\x00cmdsubst")
     (hs : P.secretReads.Mem (joinPath cwd src))
     (deny : P.allowSecretToStdout = false) :
     checkPolicy (analyzeSh [] cwd (.simple (.lit cmd) (args.map .lit)
@@ -287,7 +309,21 @@ theorem analyzeSh_simple_write_rejected {cmd : String} {args : List String}
         (by
           have h1 : cmd ≠ procSubstSentinel := hcmd
           have h2 : path ≠ procSubstSentinel := hpath
-          simp [procSubstOk, isProcSubstWord, h1, h2])
+          have hcs : cmdSubstOk (.lit cmd) (args.map .lit)
+              ([(k, path)].map fun r => (⟨r.1, Word.lit r.2⟩ : Redir)) = true :=
+            cmdSubstOk_of_ne hcmds hpaths (fun r hr => by
+              obtain rfl : r = (k, path) := List.mem_singleton.mp hr
+              exact hpath')
+          show ((!isProcSubstWord (.lit cmd) &&
+              !([⟨k, .lit path⟩] : List Redir).any (fun r => isProcSubstWord r.target) &&
+              !(([] : List (String × Word)).any (fun kv => isProcSubstWord kv.2))) &&
+            cmdSubstOk (.lit cmd) (args.map .lit)
+              ([(k, path)].map fun r => (⟨r.1, Word.lit r.2⟩ : Redir))) = true
+          have hcmd' : (cmd == procSubstSentinel) = false := by simp [h1]
+          have hpath' : (path == procSubstSentinel) = false := by simp [h2]
+          simp only [isProcSubstWord_lit, hcmd', hpath',
+            List.any_cons, List.any_nil, Bool.not_false, Bool.and_true]
+          exact hcs)
     have allow := analyzeSh_secret_stdout _ _ _ P _ _ hcp
       (analyzeSh_eventMem he (List.mem_append_left _ hflow)) hs
     exact Bool.noConfusion (deny.symm.trans allow)

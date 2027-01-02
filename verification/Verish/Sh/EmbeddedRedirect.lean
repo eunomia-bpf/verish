@@ -31,15 +31,25 @@ variable {env : List (String × String)} {py : Py.PyAst} {target : Word}
 theorem evalSh_redirectedPython (src : String)
     (hp : Py.runPy cwd py = some τ) (ht : evalWord env target = some path)
     (hk : k = .outRedir ∨ k = .append) (hn : path ≠ "/dev/null")
-    (hword : isProcSubstWord target = false) (hsrc : src ≠ procSubstSentinel) :
+    (hword : isProcSubstWord target = false) (hsrc : src ≠ procSubstSentinel)
+    (hsrc' : src ≠ "\x00cmdsubst")
+    (hcs : hasCmdSubst target = false) :
     evalSh env cwd (redirectedPython src py k target) =
       some (.write (joinPath cwd path) :: (τ ++ retargetFlows [(k, path)] cwd τ)) := by
   have hc : cmdEvents cwd "python3" ["-c", src] = some [] := by rfl
   have he : simpleEvents cwd "python3" ["-c", src] [(k, path)] =
       some [.write (joinPath cwd path)] := by
     rcases hk with rfl | rfl <;> simp [simpleEvents, hc, hn]
-  have hok : procSubstOk (.lit "python3") [.lit "-c", .lit src] [⟨k, target⟩] [] = true := by
-    simp [procSubstOk, isProcSubstWord_lit, procSubstSentinel, hword]
+  have hok : (procSubstOk (.lit "python3") [.lit "-c", .lit src] [⟨k, target⟩] [] &&
+      cmdSubstOk (.lit "python3") [.lit "-c", .lit src] [⟨k, target⟩]) = true := by
+    simp only [procSubstOk, cmdSubstOk, isProcSubstWord_lit, hword,
+      hasCmdSubst_lit_ne (s := "python3") (by simp),
+      hasCmdSubst_lit_ne (s := "-c") (by simp),
+      hasCmdSubst_lit_ne (s := src) hsrc', hcs,
+      List.any_cons, List.any_nil, Bool.not_false,
+      Bool.and_true, Bool.not_false, Bool.and_true,
+      Bool.or_false, Bool.and_self,
+      show (!"python3" == procSubstSentinel) = true from by decide]
   simp [redirectedPython, evalSh, cdOk, evalShCwd, evalWord, embeddedEvents, hp, ht, he, hok]
 
 /-- Both the original stdout dependency and its file destination occur
@@ -48,11 +58,13 @@ theorem redirectedPython_summary (src : String)
     (hp : Py.runPy cwd py = some τ) (hf : .flow a Py.stdoutPath ∈ τ)
     (ht : evalWord env target = some path)
     (hk : k = .outRedir ∨ k = .append) (hn : path ≠ "/dev/null")
-    (hword : isProcSubstWord target = false) (hsrc : src ≠ procSubstSentinel) :
+    (hword : isProcSubstWord target = false) (hsrc : src ≠ procSubstSentinel)
+    (hsrc' : src ≠ "\x00cmdsubst")
+    (hcs : hasCmdSubst target = false) :
     ∃ E, evalShSummary env cwd (redirectedPython src py k target) = some E ∧
       EventMem E (.write (joinPath cwd path)) ∧ EventMem E (.flow a Py.stdoutPath) ∧
       EventMem E (.flow a (joinPath cwd path)) := by
-  have he := evalSh_redirectedPython src hp ht hk hn hword hsrc
+  have he := evalSh_redirectedPython src hp ht hk hn hword hsrc hsrc' hcs
   refine ⟨_, evalShSummary_of_eval he, analyzeSh_eventMem he List.mem_cons_self,
     analyzeSh_eventMem he (List.mem_cons_of_mem _ (List.mem_append_left _ hf)), ?_⟩
   apply analyzeSh_eventMem he
@@ -65,10 +77,12 @@ theorem redirectedPython_rejected (src : String) (P : Policy)
     (ht : evalWord env target = some path)
     (hk : k = .outRedir ∨ k = .append) (hn : path ≠ "/dev/null")
     (hs : P.secretReads.Mem a) (deny : P.allowSecretToStdout = false)
-    (hword : isProcSubstWord target = false) (hsrc : src ≠ procSubstSentinel) :
+    (hword : isProcSubstWord target = false) (hsrc : src ≠ procSubstSentinel)
+    (hsrc' : src ≠ "\x00cmdsubst")
+    (hcs : hasCmdSubst target = false) :
     ∃ E, evalShSummary env cwd (redirectedPython src py k target) = some E ∧
       EventMem E (.flow a (joinPath cwd path)) ∧ checkPolicy E P = false := by
-  obtain ⟨E, he, _, _, flow⟩ := redirectedPython_summary src hp hf ht hk hn hword hsrc
+  obtain ⟨E, he, _, _, flow⟩ := redirectedPython_summary src hp hf ht hk hn hword hsrc hsrc' hcs
   refine ⟨E, he, flow, Bool.eq_false_iff.mpr ?_⟩
   intro hc
   exact Bool.noConfusion (deny.symm.trans (checkPolicy_secret_flow _ P _ _ hc flow hs))
@@ -78,7 +92,9 @@ theorem redirectedPython_open_rejected (src : String) (P : Policy) {file mode : 
     (hm : mode = "r" ∨ mode = "rb") (ht : evalWord env target = some path)
     (hk : k = .outRedir ∨ k = .append) (hn : path ≠ "/dev/null")
     (hs : P.secretReads.Mem (joinPath cwd file)) (deny : P.allowSecretToStdout = false)
-    (hword : isProcSubstWord target = false) (hsrc : src ≠ procSubstSentinel) :
+    (hword : isProcSubstWord target = false) (hsrc : src ≠ procSubstSentinel)
+    (hsrc' : src ≠ "\x00cmdsubst")
+    (hcs : hasCmdSubst target = false) :
     ∃ E, evalShSummary env cwd (redirectedPython src
         ⟨[.expr (.stdout (.open (.litStr file) mode))]⟩ k target) = some E ∧
       EventMem E (.flow (joinPath cwd file) (joinPath cwd path)) ∧ checkPolicy E P = false := by
@@ -86,7 +102,7 @@ theorem redirectedPython_open_rejected (src : String) (P : Policy) {file mode : 
       some [.read (joinPath cwd file), .flow (joinPath cwd file) Py.stdoutPath] := by
     rcases hm with rfl | rfl <;> simp [Py.runPy, Py.execStmts, Py.evalExpr]
   exact redirectedPython_rejected src P hp
-    (List.mem_cons_of_mem _ List.mem_cons_self) ht hk hn hs deny hword hsrc
+    (List.mem_cons_of_mem _ List.mem_cons_self) ht hk hn hs deny hword hsrc hsrc' hcs
 
 private def input : Py.PyExpr := .open (.litStr "data") "r"
 private def printed (k : RedirKind) (path : String) :=

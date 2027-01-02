@@ -35,7 +35,8 @@ theorem witness_echo (env : List (String × String)) :
   unfold Sh.evalSh Sh.evalShCwd
   simp [echoProgram, Sh.cdOk, Sh.evalWord, Sh.embeddedEvents, Sh.simpleEvents, Sh.cmdEvents,
     Sh.cmdSpecOk, Sh.toolOptionsOk, Sh.cmdEventsList, Sh.procSubstOk, Sh.isProcSubstWord,
-    Sh.procSubstSentinel]
+    Sh.procSubstSentinel, Sh.cmdSubstOk, Sh.hasCmdSubst_lit_ne (by simp : "echo" ≠ "\x00cmdsubst"),
+    Sh.hasCmdSubst_lit_ne (by simp : "hi" ≠ "\x00cmdsubst")]
 
 theorem witness_commit (env : List (String × String)) :
     Sh.evalSh env ["repo"] commitProgram =
@@ -45,6 +46,10 @@ theorem witness_commit (env : List (String × String)) :
   simp [commitProgram, Sh.cdOk, Sh.evalWord, Sh.embeddedEvents, Sh.simpleEvents, Sh.cmdEvents,
     Sh.cmdSpecOk, Sh.toolOptionsOk, Sh.cmdEventsList, Sh.operandsSkipping,
     Sh.stdoutPath, Sh.procSubstOk, Sh.isProcSubstWord, Sh.procSubstSentinel,
+    Sh.cmdSubstOk, Sh.hasCmdSubst_lit_ne (by simp : "git" ≠ "\x00cmdsubst"),
+    Sh.hasCmdSubst_lit_ne (by simp : "commit" ≠ "\x00cmdsubst"),
+    Sh.hasCmdSubst_lit_ne (by simp : "-m" ≠ "\x00cmdsubst"),
+    Sh.hasCmdSubst_lit_ne (by simp : "init" ≠ "\x00cmdsubst"),
 ]
 
 theorem witness_py : Py.runPy ["repo"] emptyPy = some [] := by

@@ -30,7 +30,8 @@ theorem evalSh_options (env : List (String × String)) (cwd : NormPath)
     simp [simpleEvents, cmdEvents_options cwd h]
   rw [evalSh_of_cdOk (by simp [cdOk, hcd.1, hcd.2]), Option.map_eq_none_iff]
   unfold evalShCwd
-  by_cases hok : procSubstOk (.lit cmd) (args.map .lit) rs envs = true
+  by_cases hok : (procSubstOk (.lit cmd) (args.map .lit) rs envs &&
+      cmdSubstOk (.lit cmd) (args.map .lit) rs) = true
   · rw [if_pos hok]
     split
     · rfl

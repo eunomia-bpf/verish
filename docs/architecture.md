@@ -104,7 +104,16 @@ output stays an output, an option value stays a value — and joins the
 traces, so producer reads flow to the command's writes and the
 command's reads flow to consumer writes. Only a single simple command may appear
 inside; nested substitutions, pipelines, compounds, function
-definitions and `cd` stay opaque), and
+definitions and `cd` stay opaque), command substitution `$( … )` and
+backticks (decided only as an assignment value, including a prefix
+assignment before a command: the inner program parses through the same
+pipeline and desugars to a subshell sequence in which the enclosing
+command carries a sentinel value, so the checker's ordinary literal
+rules decide the inner program and the sentinel names no file; nested
+substitutions recurse, and function definitions inside a body stay
+opaque. In every other position — command word, argument, redirect
+target, loop item — the substituted text could name a file or a
+command, so it stays opaque), and
 `case` (desugared to nested `ifElse` nodes whose conditions are
 `test` string comparisons of the subject against each literal or
 glob pattern, joined by `-o`; `;;&` and `;&` fall-through arms are

@@ -85,6 +85,13 @@ pub enum Word {
         #[serde(skip_serializing_if = "Option::is_none")]
         length: Option<i64>,
     },
+    /// A `$( … )` or backtick command substitution. The body is
+    /// raw shell text, resolved by the parser only where the
+    /// substituted value is discarded, an assignment value, so
+    /// the inner program is decided through the same pipeline and
+    /// its effects join the enclosing trace. Elsewhere the word
+    /// stays opaque: its value is unknown.
+    CmdSubst(String),
     /// A `${name^^}`, `${name^}`, `${name,,}`, `${name,}`,
     /// `${name@U}` or `${name@L}` case conversion, `upper` for the
     /// `^` and `@U` forms. The single-character forms convert only
@@ -770,6 +777,69 @@ impl Parser {
 
 /// The inert command an arithmetic command lowers to: it opens no
 /// files, so a bare `(( expr ))` needs no checker rule of its own.
+/// Parse one command-substitution body as a shell program through
+/// the same pipeline as a top-level program, at the nesting level
+/// the enclosing parse is at. A body is any program, including a
+/// pipeline, sequence or nested substitution: the desugar sequences
+/// it before the enclosing command exactly as a process substitution
+/// does, so every effect it has joins the enclosing trace. A
+/// function definition inside the body is refused, since the body
+/// runs in a subshell and a definition there never reaches the
+/// enclosing shell; the enclosing parser's own function table is
+/// not used here, so a body command that names a function the
+/// enclosing program defined is treated as an ordinary command and
+/// stays opaque unless it is a modeled tool.
+fn cmdsubst_program(body: &str, depth: usize, loop_depth: usize) -> Result<Sh> {
+    let tokens = lex(body)?;
+    let mut parser = Parser {
+        tokens: VecDeque::from(tokens),
+        depth,
+        loop_depth,
+        func_depth: 0,
+        loops: Vec::new(),
+        skips_functions: false,
+        loop_names: vec!["IFS".to_owned()],
+        arith: String::new(),
+        functions: Vec::new(),
+    };
+    let tree = parser.sequence(&[])?;
+    ensure!(
+        parser.tokens.pop_front().is_none(),
+        "unexpected trailing syntax in command substitution"
+    );
+    let mut seen: Vec<(String, Sh)> = Vec::new();
+    let tree = parser.define(tree, &mut seen)?;
+    ensure!(
+        seen.is_empty(),
+        "function definition in command substitution"
+    );
+    ensure!(
+        !parser.skips_functions,
+        "command, builtin or exec in command substitution"
+    );
+    // The body runs in a subshell, so a `cd` inside it ends with
+    // the body and never moves the enclosing command.
+    Ok(Sh::Subshell {
+        child: Box::new(tree),
+    })
+}
+
+/// Whether `w` contains a command substitution, at any nesting.
+/// The only places a substitution may be resolved are assignment
+/// values, so a substitution anywhere else stays opaque.
+fn contains_cmdsubst(w: &Word) -> bool {
+    match w {
+        Word::CmdSubst(_) => true,
+        Word::Split(inner) => contains_cmdsubst(inner),
+        Word::Concat(parts) => parts.iter().any(contains_cmdsubst),
+        Word::Default { replacement, .. } => contains_cmdsubst(replacement),
+        Word::Assign { replacement, .. } => contains_cmdsubst(replacement),
+        Word::Error { message, .. } => contains_cmdsubst(message),
+        Word::Subst { replacement, .. } => contains_cmdsubst(replacement),
+        _ => false,
+    }
+}
+
 fn inert_true() -> Sh {
     Sh::Simple {
         cmd: Word::Lit("true".to_owned()),
@@ -790,6 +860,11 @@ fn inert_true() -> Sh {
 /// scans see it as a stream, so it never names a file and never
 /// changes the role of the words around it.
 const PROC_SUBST_SENTINEL: &str = "\0procsubst";
+/// The placeholder word a command substitution leaves behind in
+/// an assignment value: the value is discarded, so the word is
+/// never read, and the checker never sees a NUL-prefixed name
+/// that a script cannot spell.
+const CMDSUBST_SENTINEL: &str = "\0cmdsubst";
 
 /// Parse one process-substitution body as a shell program through
 /// the same pipeline as a top-level program. The body must be one
@@ -1013,6 +1088,39 @@ impl Parser {
                     .collect::<Result<Vec<_>>>()?,
             )),
             other => Ok(other),
+        }
+    }
+
+    /// Resolve a command substitution in an assignment value to
+    /// its inner program: the value is discarded, so a sentinel
+    /// stands in for it in the word, and the inner program is
+    /// sequenced before the enclosing command by the caller. Any
+    /// other word is returned unchanged.
+    fn resolve_cmdsubst(&mut self, word: Word) -> Result<(Word, Vec<Sh>)> {
+        match word {
+            Word::CmdSubst(body) => {
+                let inner = cmdsubst_program(&body, self.depth, self.loop_depth)?;
+                Ok((Word::Lit(CMDSUBST_SENTINEL.to_owned()), vec![inner]))
+            }
+            Word::Split(inner) => {
+                let (inner, subs) = self.resolve_cmdsubst(*inner)?;
+                Ok((Word::Split(Box::new(inner)), subs))
+            }
+            Word::Concat(parts) => {
+                let mut out = Vec::new();
+                let mut subs = Vec::new();
+                for part in parts {
+                    let (part, mut part_subs) = self.resolve_cmdsubst(part)?;
+                    out.push(part);
+                    subs.append(&mut part_subs);
+                }
+                Ok((Word::Concat(out), subs))
+            }
+            Word::Default { .. } => bail!("command substitution in a default"),
+            Word::Assign { .. } => bail!("command substitution in an assignment"),
+            Word::Error { .. } => bail!("command substitution in an error message"),
+            Word::Subst { .. } => bail!("command substitution in a substitution"),
+            other => Ok((other, Vec::new())),
         }
     }
 
@@ -1455,6 +1563,10 @@ impl Parser {
             while !self.take(";") {
                 items.push(self.word()?);
             }
+            ensure!(
+                !items.iter().any(contains_cmdsubst),
+                "command substitution in loop items"
+            );
             ensure!(self.keyword("do"), "expected do");
             self.take(";");
             ensure!(var != "IFS", "assignment to IFS");
@@ -1489,6 +1601,10 @@ impl Parser {
             while !self.take(";") {
                 items.push(self.word()?);
             }
+            ensure!(
+                !items.iter().any(contains_cmdsubst),
+                "command substitution in loop items"
+            );
             ensure!(!items.is_empty(), "expected select words");
             items.push(Word::Lit(String::new()));
             ensure!(self.keyword("do"), "expected do");
@@ -1876,6 +1992,10 @@ impl Parser {
         // all, which becomes the inert `true` carrying the list.
         let mut redirects: Vec<Redir> = Vec::new();
         let mut env_assigns: Vec<(String, Word)> = Vec::new();
+        // Command substitutions in assignment values: each inner
+        // program is sequenced before the enclosing command, in
+        // the order the assignments were parsed.
+        let mut cmdsubs: Vec<Sh> = Vec::new();
         // Process substitutions collected from the argument list:
         // `(input, inner program)`, in order of appearance. The
         // enclosing command is wrapped around them below.
@@ -1955,6 +2075,8 @@ impl Parser {
                         ));
                     }
                     if let Some((name, value)) = assignment {
+                        let (value, mut subs) = self.resolve_cmdsubst(value)?;
+                        cmdsubs.append(&mut subs);
                         env_assigns.push((name, value));
                         continue;
                     }
@@ -2038,9 +2160,20 @@ impl Parser {
             cmd.literal()? != "cd" && cmd.literal()? != "pushd" || redirects.is_empty(),
             "redirected cd"
         );
+        // A command substitution outside an assignment value is
+        // opaque: its value is unknown, and no rule reads it.
+        ensure!(
+            !contains_cmdsubst(&cmd)
+                && !args.iter().any(contains_cmdsubst)
+                && !redirects.iter().any(|r| contains_cmdsubst(&r.target))
+                && !env_assigns
+                    .iter()
+                    .any(|(_, value)| contains_cmdsubst(value)),
+            "command substitution outside an assignment"
+        );
         // `specs::inspect` runs in `validate`, after function calls
         // have been expanded and their arguments substituted.
-        Ok(wrap_proc_subst(
+        let tree = wrap_proc_subst(
             Sh::Simple {
                 cmd,
                 args,
@@ -2049,7 +2182,14 @@ impl Parser {
                 embedded_py: None,
             },
             subs,
-        ))
+        );
+        // The substituted value is discarded, so each inner
+        // program runs first, in order, exactly as Bash expands
+        // the assignments before the command runs.
+        Ok(cmdsubs.into_iter().fold(tree, |acc, inner| Sh::Seq {
+            left: Box::new(inner),
+            right: Box::new(acc),
+        }))
     }
 
     /// Look at (without consuming) a function-definition header:
@@ -2505,8 +2645,11 @@ fn has_positional(cmd: &Word, args: &[Word], redirects: &[Redir], envs: &[(Strin
 }
 
 /// Whether any word in `w` is a positional parameter (`$1`..`$9`,
+/// `$0`, `$@` or `$*`). A `CmdSubst` word never reaches here.
 /// `$0`, `$@` or `$*`).
 fn contains_positional(w: &Word) -> bool {
+    // A `CmdSubst` word is resolved before any tree reaches
+    // substitution, so it never carries a positional parameter.
     match w {
         Word::Var(name) => name.len() == 1 && name.as_bytes()[0].is_ascii_digit(),
         Word::All | Word::Star => true,
@@ -2571,6 +2714,9 @@ fn substitute(word: &Word, args: &[Word]) -> Result<Word> {
         // A trim, length, substring, case conversion or indirect
         // expansion takes a variable name and literal bounds, never
         // a parameter.
+        // A `CmdSubst` word is resolved before any tree reaches
+        // substitution, so it never appears here.
+        Word::CmdSubst(_) => bail!("unresolved command substitution"),
         Word::Lit(_)
         | Word::Glob(_)
         | Word::Trim { .. }
@@ -2647,7 +2793,9 @@ fn substitute_one(word: &Word, args: &[Word]) -> Result<Vec<Word>> {
 /// Whether the value of a word depends on the variable `var`.
 fn mentions(word: &Word, var: &str) -> bool {
     match word {
-        Word::Lit(_) | Word::Glob(_) | Word::All | Word::Star => false,
+        // A `CmdSubst` word is resolved before any tree reaches
+        // substitution, so it never mentions a variable.
+        Word::Lit(_) | Word::Glob(_) | Word::All | Word::Star | Word::CmdSubst(_) => false,
         Word::Var(name)
         | Word::Trim { name, .. }
         | Word::Length { name }

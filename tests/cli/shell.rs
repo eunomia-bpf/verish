@@ -4732,3 +4732,94 @@ fn declaration_builtins_bind_shell_variables_only() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn command_substitution_decides_only_in_assignment_values() -> Result<()> {
+    let f = Fixture::new()?;
+    // `x=$(...)` desugars to the inner program as a subshell, then the
+    // assignment as an inert command whose value is a sentinel: the
+    // substituted text is unknown, so only the discarded value is
+    // decidable. Backticks desugar the same way.
+    for code in ["x=$(cat data)", "x=`cat data`"] {
+        let tree = f.ast("sh", code)?;
+        assert_eq!(tree["op"], "seq", "{code}");
+        assert_eq!(tree["left"]["op"], "subshell", "{code}");
+        assert_eq!(
+            tree["left"]["child"]["cmd"],
+            json!({"lit": "cat"}),
+            "{code}"
+        );
+        assert_eq!(
+            tree["left"]["child"]["args"],
+            json!([{"lit": "data"}]),
+            "{code}"
+        );
+        assert_eq!(tree["right"]["cmd"], json!({"lit": "true"}), "{code}");
+        assert_eq!(
+            tree["right"]["env_assigns"],
+            json!([["x", {"lit": "\u{0}cmdsubst"}]]),
+            "{code}"
+        );
+    }
+    // The inner program goes through the same pipeline: a pipeline
+    // inside stays a pipeline.
+    let tree = f.ast("sh", "x=$(cat data | grep needle)")?;
+    assert_eq!(tree["left"]["child"]["op"], "pipe");
+    assert_eq!(
+        tree["left"]["child"]["right"]["cmd"],
+        json!({"lit": "grep"})
+    );
+    // Nested substitutions recurse: the inner one becomes its own
+    // subshell sequence inside the outer body.
+    let tree = f.ast("sh", "x=$(y=$(cat data); cat other)")?;
+    assert_eq!(tree["left"]["child"]["op"], "seq");
+    assert_eq!(tree["left"]["child"]["left"]["op"], "seq");
+    assert_eq!(
+        tree["left"]["child"]["left"]["right"]["env_assigns"],
+        json!([["y", {"lit": "\u{0}cmdsubst"}]])
+    );
+    assert_eq!(tree["left"]["child"]["right"]["cmd"], json!({"lit": "cat"}));
+    // A prefix assignment before a command keeps its place, and a
+    // substitution inside a larger word keeps its neighbours.
+    let tree = f.ast("sh", "x=$(cat data) echo hi")?;
+    assert_eq!(tree["right"]["cmd"], json!({"lit": "echo"}));
+    assert_eq!(
+        tree["right"]["env_assigns"],
+        json!([["x", {"lit": "\u{0}cmdsubst"}]])
+    );
+    let tree = f.ast("sh", "x=pre$(cat data)post echo hi")?;
+    assert_eq!(
+        tree["right"]["env_assigns"],
+        json!([["x", {"concat": [
+            {"lit": "pre"},
+            {"lit": "\u{0}cmdsubst"},
+            {"lit": "post"}
+        ]}]])
+    );
+    // A redirect on the enclosing command stays on it, and a
+    // substitution in a loop body desugars inside the body.
+    let tree = f.ast("sh", "x=$(cat data) > out")?;
+    assert_eq!(tree["right"]["redirects"][0]["kind"], "out");
+    let tree = f.ast("sh", "for f in a; do x=$(cat $f); done")?;
+    assert_eq!(tree["op"], "for_in");
+    assert_eq!(tree["body"]["op"], "seq");
+    assert_eq!(
+        tree["body"]["left"]["child"]["args"],
+        json!([{"split": {"var": "f"}}])
+    );
+    // Every other position is opaque: the substituted text could name
+    // a file or a command, so nothing about it is decidable.
+    for code in [
+        "echo $(cat data)",
+        "$(cat data)",
+        "cat $(cat data) > out",
+        "for f in $(cat data); do echo hi; done",
+        "x=${y:-$(cat data)}",
+        "x=$(cat data",
+        "x=$()",
+        "x=$(f() { cat data; }; f)",
+    ] {
+        assert_eq!(f.ast("sh", code)?["op"], "opaque", "{code}");
+    }
+    Ok(())
+}
