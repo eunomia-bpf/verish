@@ -414,33 +414,59 @@ impl Sharing {
     }
 }
 
+/// `d[k] = v` makes `k` and `v` parts of `d`, as a mutator argument is,
+/// so a later update of `k` or `v` reaches every other name of `d`.
+/// Returns whether the target was a plain-name subscript.
+fn item_parts(target: &Expr, value: &Expr, out: &mut Vec<(String, Expr, bool)>) -> bool {
+    let Expr::Subscript(sub) = target else {
+        return false;
+    };
+    let Expr::Name(container) = sub.value.as_ref() else {
+        return false;
+    };
+    out.push((container.id.to_string(), sub.slice.as_ref().clone(), true));
+    out.push((container.id.to_string(), value.clone(), true));
+    true
+}
+
 /// Each target with its value, and whether the target gets exactly this value
 /// (and not, for example, one item of it).
+fn add_assignment(target: &Expr, value: &Expr, plain: bool, out: &mut Vec<(String, Expr, bool)>) {
+    let mut names = Vec::new();
+    target_names(target, &mut names);
+    let plain = plain && matches!(target, Expr::Name(_));
+    out.extend(names.into_iter().map(|name| (name, value.clone(), plain)));
+}
+
 fn assignments(stmts: &[Stmt], out: &mut Vec<(String, Expr, bool)>) {
-    let mut add = |target: &Expr, value: &Expr, plain: bool| {
-        let mut names = Vec::new();
-        target_names(target, &mut names);
-        let plain = plain && matches!(target, Expr::Name(_));
-        out.extend(names.into_iter().map(|name| (name, value.clone(), plain)));
-    };
     let mut bodies: Vec<&[Stmt]> = Vec::new();
     for stmt in stmts {
         match stmt {
-            Stmt::Assign(s) => s.targets.iter().for_each(|t| add(t, &s.value, true)),
-            Stmt::AnnAssign(s) => {
-                if let Some(value) = &s.value {
-                    add(&s.target, value, true);
+            Stmt::Assign(s) => {
+                for target in &s.targets {
+                    if !item_parts(target, &s.value, out) {
+                        add_assignment(target, &s.value, true, out);
+                    }
                 }
             }
-            Stmt::AugAssign(s) => add(&s.target, &s.value, true),
+            Stmt::AnnAssign(s) => {
+                if let Some(value) = &s.value {
+                    add_assignment(&s.target, value, true, out);
+                }
+            }
+            Stmt::AugAssign(s) => {
+                if !item_parts(&s.target, &s.value, out) {
+                    add_assignment(&s.target, &s.value, true, out);
+                }
+            }
             Stmt::For(s) => {
-                add(&s.target, &s.iter, false);
+                add_assignment(&s.target, &s.iter, false, out);
                 bodies.extend([&*s.body, &*s.orelse]);
             }
             Stmt::With(s) => {
                 for item in &s.items {
                     if let Some(target) = &item.optional_vars {
-                        add(target, &item.context_expr, false);
+                        add_assignment(target, &item.context_expr, false, out);
                     }
                 }
                 bodies.push(&s.body);
@@ -459,7 +485,8 @@ fn assignments(stmts: &[Stmt], out: &mut Vec<(String, Expr, bool)>) {
             _ => {
                 if let Some((receiver, args)) = mutator(stmt) {
                     let receiver = Expr::Name(receiver.clone());
-                    args.iter().for_each(|arg| add(&receiver, arg, true));
+                    args.iter()
+                        .for_each(|arg| add_assignment(&receiver, arg, true, out));
                 }
             }
         }
@@ -1982,12 +2009,16 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
                     !matches!(sub.slice.as_ref(), Expr::Slice(_)),
                     "item assignment with a slice key"
                 );
+                // `update_shared` needs exactly two operands, so
+                // the key and the value go into one inner
+                // `call_pure`, as for `insert` and `setdefault`.
                 let args = vec![
                     Value::Var {
                         name: container.id.to_string(),
                     },
-                    value(bindings, &sub.slice)?,
-                    value(bindings, &s.value)?,
+                    Value::CallPure {
+                        args: vec![value(bindings, &sub.slice)?, value(bindings, &s.value)?],
+                    },
                 ];
                 return Ok(Statement::Assign {
                     var: container.id.to_string(),
@@ -2037,8 +2068,9 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
                     Value::Var {
                         name: container.id.to_string(),
                     },
-                    value(bindings, &sub.slice)?,
-                    value(bindings, &s.value)?,
+                    Value::CallPure {
+                        args: vec![value(bindings, &sub.slice)?, value(bindings, &s.value)?],
+                    },
                 ];
                 return Ok(Statement::Assign {
                     var: container.id.to_string(),

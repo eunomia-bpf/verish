@@ -99,6 +99,25 @@ private def rejects (src : String) : Bool := (translate src).isNone
   ["read w/a", "flow w/a __stdout__"]
 #guard accepts "x = open('a').read()\ns = {1}\nd = s.union({2})\ne = d\ne |= {x}\nprint(d)"
   ["read w/a", "flow w/a __stdout__"]
+-- An item assignment stores the key and the value in the container,
+-- so a later update of either reaches every other name of it.
+#guard accepts "x = open('a').read()\nd = {}\nm = d\nm['a'] = x\nprint(d)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nd = {}\nm = d\nm[x] = 1\nprint(d)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nl = [1]\nd = {}\nd['a'] = l\nl.append(x)\nprint(d)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nl = [1]\nd = {}\nd['a'] = l\nl += [x]\nprint(d)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nl = [1]\nd = {}\nd['a'] = l\nl[0] = x\nprint(d)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nl = [1]\nd = {}\nd['a'] = l\nl[0] += x\nprint(d)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard accepts "x = open('a').read()\nl = [1]\nd = {}\nd['a'] = l\nm = d['a']\nm.append(x)\nprint(l)"
+  ["read w/a", "flow w/a __stdout__"]
+#guard rejects "x = open('a').read()\nd = {}\nd[1:2] = x\nprint(d)"
+#guard rejects "x = open('a').read()\nd = {}\nd['a']['b'] = x\nprint(d)"
+#guard rejects "x = open('a').read()\nif True:\n    d = {}\n    d['a'] = x"
 -- It makes a new string or number.
 #guard accepts "x = open('a').read()\nl = 'a'\nm = l\nm += x\nprint(l)" ["read w/a"]
 #guard accepts "x = open('a').read()\nl = [1]\nn = len(l)\nl += [x]\nprint(n)" ["read w/a"]
