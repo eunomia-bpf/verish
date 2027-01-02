@@ -463,6 +463,25 @@ fn assignments(stmts: &[Stmt], out: &mut Vec<(String, Expr, bool)>) {
                 }
             }
         }
+        // An item assignment makes the key and the value parts of the
+        // container, as a mutator's arguments are: a value put into a
+        // container is part of it, so a later update of either reaches
+        // the container and every other name of it.
+        if let Stmt::Assign(s) = stmt
+            && let [Expr::Subscript(sub)] = s.targets.as_slice()
+            && let Expr::Name(container) = sub.value.as_ref()
+        {
+            let receiver = Expr::Name(container.clone());
+            add(&receiver, &sub.slice, true);
+            add(&receiver, &s.value, true);
+        } else if let Stmt::AugAssign(s) = stmt
+            && let Expr::Subscript(sub) = s.target.as_ref()
+            && let Expr::Name(container) = sub.value.as_ref()
+        {
+            let receiver = Expr::Name(container.clone());
+            add(&receiver, &sub.slice, true);
+            add(&receiver, &s.value, true);
+        }
     }
     for body in bodies {
         assignments(body, out);
@@ -1970,7 +1989,11 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
             // and the value, exactly as `del name[key]` and
             // `rows.append(v)` do; a read in any of the three
             // reaches the checker. The container binding is kept,
-            // so a later use still resolves to it.
+            // so a later use still resolves to it. `update_shared`
+            // needs exactly two operands, so the key and the value
+            // are one inner `call_pure`, as for a multi-argument
+            // mutator, and the label reaches every other name of
+            // the container.
             if let Expr::Subscript(sub) = target
                 && let Expr::Name(container) = sub.value.as_ref()
             {
@@ -1986,8 +2009,9 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
                     Value::Var {
                         name: container.id.to_string(),
                     },
-                    value(bindings, &sub.slice)?,
-                    value(bindings, &s.value)?,
+                    Value::CallPure {
+                        args: vec![value(bindings, &sub.slice)?, value(bindings, &s.value)?],
+                    },
                 ];
                 return Ok(Statement::Assign {
                     var: container.id.to_string(),
@@ -2037,8 +2061,9 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
                     Value::Var {
                         name: container.id.to_string(),
                     },
-                    value(bindings, &sub.slice)?,
-                    value(bindings, &s.value)?,
+                    Value::CallPure {
+                        args: vec![value(bindings, &sub.slice)?, value(bindings, &s.value)?],
+                    },
                 ];
                 return Ok(Statement::Assign {
                     var: container.id.to_string(),
