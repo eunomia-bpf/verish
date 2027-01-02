@@ -32,6 +32,11 @@ inductive Bind where
   | sysMod
   | pathlibMod
   | pathCls
+  /-- A name bound by `from os import path` to the `os.path` submodule. -/
+  | pathMod
+  /-- A name bound by `from <module> import <fn>`: the modeled
+  function of that module, lowered as the qualified form. -/
+  | modFn (module fn : String)
   /-- A closed file: every use is rejected. -/
   | closed
 
@@ -268,6 +273,8 @@ def forTargetsOk (Γ : Scope) (target : Ast) : Bool :=
   | none => false
 
 def bind (Γ : Scope) (x : String) (b : Bind) : Option Scope :=
+  -- Importing the `Path` class — under its own name or an `as`
+  -- alias — is the modeled form, not an assignment to a reserved name.
   if reserved x then none else some ((x, b) :: Γ)
 
 /-- `..` is rejected: lexical normalisation disagrees with symlink resolution. -/
@@ -311,6 +318,14 @@ def constStr (Γ : Scope) : Nat → Ast → Option String
         rest.foldl (fun acc b => acc.bind fun s => (constStr Γ n b).bind (joinConst s))
           (constStr Γ n a)
       | _, _, _ => none
+    -- `from os import path` binds the same `join`.
+    | .node .Call [.node .Attribute (.node .Name (.ident m :: _) _ :: .ident j :: _) _,
+        .seq (a :: rest), .seq []] _ =>
+      match Γ.lookup (text m), text j with
+      | some .pathMod, "join" =>
+        rest.foldl (fun acc b => acc.bind fun s => (constStr Γ n b).bind (joinConst s))
+          (constStr Γ n a)
+      | _, _ => none
     | _ => none
 
 /-- The path of a constant `pathlib.Path` expression. -/
@@ -563,6 +578,94 @@ def comprehension' (Γ : Scope) : Nat → List Ast → List Ast → Option PyExp
     | none => none
   | _, _, _ => none
 
+/-- A bare-name call bound by `from` import: the same gates as the
+qualified `module.name` form, over the bound module and function
+name, so the two spellings cannot drift. Only forms the qualified
+form already models are accepted here. -/
+def modFnCall (Γ : Scope) (n : Nat) (module fn : String) (args : List Ast) : Option PyExpr :=
+  match module, fn with
+  | "os", "getenv" =>
+      match args with
+      | [key] => (constStr Γ n key).map fun k => .envRead (.litStr k)
+      | _ => none
+  | "os", "listdir" | "os", "scandir" =>
+      match args with
+      | [] => some (.pathRead (.litStr "."))
+      | [a] =>
+          ((constStr Γ n a).bind plainPath).bind fun p =>
+            if p.isEmpty then none else some (.pathRead (.litStr p))
+      | _ => none
+  | "os", "remove" | "os", "unlink" =>
+      match args with
+      | [a] => ((constStr Γ n a).bind plainPath).map fun p => .pathDelete (.litStr p)
+      | _ => none
+  | "os", "replace" =>
+      match args with
+      | [src, dst] =>
+          match (constStr Γ n src).bind plainPath, (constStr Γ n dst).bind plainPath with
+          | some s, some d => some (.callPure [.pathRead (.litStr s), .pathRead (.litStr d)])
+          | _, _ => none
+      | _ => none
+  | "json", "loads" =>
+      match args with
+      | [v] => (expr Γ n v).map fun a => .callPure [a]
+      | _ => none
+  | "json", "load" =>
+      match args with
+      | [input] =>
+          (openCall Γ n input).bind fun (p, m) =>
+            if m == "r" || m == "rb" || m == "rw" then some (.callPure [.open (.litStr p) m]) else none
+      | _ => none
+  | "tomllib", "loads" =>
+      match args with
+      | [text] => (expr Γ n text).map fun a => .callPure [a]
+      | _ => none
+  | "tomllib", "load" =>
+      match args with
+      | [input] =>
+          (openCall Γ n input).bind fun (p, m) =>
+            if m == "rb" || m == "rw" then some (.callPure [.open (.litStr p) m]) else none
+      | _ => none
+  | "ast", "parse" =>
+      match args with
+      | [text] => (expr Γ n text).map fun a => .callPure [a]
+      | _ => none
+  | "re", "findall" =>
+      match args with
+      | [pattern, text] =>
+          ((constStr Γ n pattern).bind fun p =>
+            (expr Γ n text).map fun t => .callPure [.litStr p, t])
+      | _ => none
+  | "statistics", "median" | "statistics", "stdev" =>
+      match args with
+      -- A name or a direct `open` is the only data source the
+      -- qualified form accepts for a statistic.
+      | [input] => match input with
+        | .node .Name _ _ => (expr Γ n input).map fun a => .callPure [a]
+        | .node .Call [.node .Name (.ident o :: _) _, _, _] _ =>
+            if text o == "open" then
+              (openCall Γ n input).map fun (p, m) => .callPure [.open (.litStr p) m]
+            else none
+        | _ => none
+      | _ => none
+  | "csv", "reader" | "csv", "DictReader" =>
+      match args with
+      | [input] =>
+          (openCall Γ n input).bind fun (p, m) =>
+            if m == "r" then some (.callPure [.open (.litStr p) m]) else none
+      | _ => none
+  | "json", "dumps" =>
+      -- `json.dumps` renders a value: only its argument's effects
+      -- reach the checker, as for the qualified form.
+      match args with
+      | [v] => (expr Γ n v).map fun a => .callPure [a]
+      | _ => none
+  | "ast", "walk" =>
+      match args with
+      | [tree] => (expr Γ n tree).map fun a => .callPure [a]
+      | _ => none
+  | _, _ => none
+
 /-- Lower a value expression. -/
 def expr (Γ : Scope) : Nat → Ast → Option PyExpr
   | 0, _ => none
@@ -573,6 +676,7 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
     | .node .Name (.ident x :: _) _ =>
       match Γ.lookup (text x) with
       | some (.lit _) | some .data => some (.var (text x))
+      | some (.modFn _ _) | some .pathMod | some .pathCls => none
       -- An unbound name is data of unknown contents, as the Rust
       -- frontend's plain `Var` is: the checker decides no effect
       -- for it. The `reserved` names are the builtins and modules
@@ -686,6 +790,15 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
           | some v, some k => some (.callPure [v, k])
           | _, _ => none
     | .node .Call [.node .Name (.ident f :: _) _, .seq args, .seq []] _ =>
+      -- A bare name bound by a `from` import lowers exactly as its
+      -- qualified form (`from os import getenv` is `os.getenv`).
+      match Γ.lookup (text f) with
+      | some (.modFn module fn) => modFnCall Γ n module fn args
+      | some .pathCls =>
+          -- `Path('a')` in value position is its single argument,
+          -- as in the Rust frontend.
+          if args.length == 1 then expr Γ n args.head! else none
+      | _ =>
       if text f == "open" then
         (openCall Γ n e).map fun (p, m) => .open (.litStr p) m
       else if args.length == 1 && ["len", "str", "int", "repr", "abs", "float", "bool", "round",
@@ -729,6 +842,9 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
                   else none
               | _ => none
         | _ => none
+      else if false then
+        -- Unreachable: the `modFn` match above owns bound names.
+        (args.mapM (expr Γ n)).map .callPure
       else if valueOnlyAritySeq (text f) (.seq args) then
         -- Multi-argument, value-only builtins carry no effect of
         -- their own: every argument decides through the one generic
@@ -863,6 +979,28 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
         else none
     | .node .Call [.node .Attribute (recv :: .ident meth :: _) _, .seq args, .seq []] _ =>
       match text meth, args with
+      -- `from os import path` binds the same `os.path` submodule,
+      -- so a `join` on a `pathMod` name lowers as the qualified
+      -- join. Any other receiver — a string literal, a bound string,
+      -- an `open` handle — is a string `join` and falls through to
+      -- the assembly gate below.
+      | "join", _ =>
+        match recv with
+        | .node .Name (.ident m :: _) _ =>
+          match Γ.lookup (text m) with
+          | some .pathMod =>
+              if !args.isEmpty then (args.mapM (expr Γ n)).map .joinPath else none
+          | _ =>
+            -- A plain name: a string `join` through the assembly rule.
+            if args.length == 1 && !isAttribute recv then
+              (expr Γ n recv).bind fun v => (args.mapM (expr Γ n)).map fun as => .callPure (v :: as)
+            else none
+        | _ =>
+          -- A string `join` on a literal, handle or other receiver:
+          -- the same assembly rule the tail below applies.
+          if args.length == 1 && !isAttribute recv then
+            (expr Γ n recv).bind fun v => (args.mapM (expr Γ n)).map fun as => .callPure (v :: as)
+          else none
       -- `sys.stdin.read()` / `.readline()` / `.readlines()` with no
       -- argument reads the process input, which names no file: a
       -- `stdinRead` carrying the `__stdin__` taint, as in the Rust
@@ -890,7 +1028,8 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
           | _, _ => target Γ n false recv
         | _ => target Γ n false recv
       -- Existence and type are weaker than the size and identity
-      -- metadata, so the same read gate covers them.
+      -- metadata, so the same read gate covers them. A bound
+      -- `from os import path` name is the same submodule.
       | "getsize", [a] | "exists", [a] | "isfile", [a] | "isdir", [a] |
           "lexists", [a] | "islink", [a] =>
         match recv with
@@ -898,6 +1037,10 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
           match Γ.lookup (text m), text p with
           | some .osMod, "path" => ((constStr Γ n a).bind plainPath).map fun p => .pathRead (.litStr p)
           | _, _ => none
+        | .node .Name (.ident m :: _) _ =>
+          match Γ.lookup (text m) with
+          | some .pathMod => ((constStr Γ n a).bind plainPath).map fun p => .pathRead (.litStr p)
+          | _ => none
         | _ => none
       | "exists", [] | "is_file", [] | "is_dir", [] | "is_symlink", [] =>
         ((constPath Γ n recv).bind plainPath).map fun p => .pathRead (.litStr p)
@@ -941,6 +1084,26 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
           | some .osMod => (constStr Γ n key).map fun k => .envRead (.litStr k)
           | _ => none
         | _ => none
+      | "replace", [src, dst] =>
+        -- In value position `os.replace` is the same rename as at
+        -- statement level: the two literal paths as metadata reads.
+        -- Any other receiver is the string method, through the same
+        -- generic `callPure` rule as the tail below.
+        match recv with
+        | .node .Name (.ident m :: _) _ =>
+          match Γ.lookup (text m) with
+          | some .osMod =>
+              match (constStr Γ n src).bind plainPath, (constStr Γ n dst).bind plainPath with
+              | some s, some d => some (.callPure [.pathRead (.litStr s), .pathRead (.litStr d)])
+              | _, _ => none
+          | _ =>
+            if !isAttribute recv then
+              (expr Γ n recv).bind fun v => (args.mapM (expr Γ n)).map fun as => .callPure (v :: as)
+            else none
+        | _ =>
+          if !isAttribute recv then
+            (expr Γ n recv).bind fun v => (args.mapM (expr Γ n)).map fun as => .callPure (v :: as)
+          else none
       | "strip", [] | "lower", [] | "upper", [] =>
         (expr Γ n recv).map fun v => .callPure [v]
       -- `sep.join(items)`, `tmpl.format(...)`, `tmpl.format_map(mapping)`
@@ -988,6 +1151,14 @@ def expr (Γ : Scope) : Nat → Ast → Option PyExpr
                   (args.mapM (expr Γ n)).map .callPure
                 else none
               | _, _ => none
+            -- `from os import path` binds the same submodule.
+            | .node .Name (.ident m :: _) _ =>
+              match Γ.lookup (text m) with
+              | some .pathMod =>
+                if pathValueAritySeq meth (.seq args) then
+                  (args.mapM (expr Γ n)).map .callPure
+                else none
+              | _ => none
             | _ => none
           match pathArgs with
           | some v => some v
@@ -1147,35 +1318,80 @@ def effect (Γ : Scope) (n : Nat) (e : Ast) : Option PyExpr :=
         | some .osMod => ((constStr Γ n a).bind plainPath).map fun p => .pathDelete (.litStr p)
         | _ => none
       | _ => none
+    | "replace", [src, dst] =>
+      match recv with
+      | .node .Name (.ident m :: _) _ =>
+        match Γ.lookup (text m) with
+        | some .osMod =>
+            match (constStr Γ n src).bind plainPath, (constStr Γ n dst).bind plainPath with
+            | some s, some d => some (.callPure [.pathRead (.litStr s), .pathRead (.litStr d)])
+            | _, _ => none
+        | _ => none
+      | _ => none
     | _, _ => expr Γ n e
   | _ => expr Γ n e
 
-/-- `import a` and `from pathlib import Path`, with optional `as`. -/
-def importAlias (fromPathlib : Bool) (Γ : Scope) : Ast → Option (Scope × PyStmt)
+/-- The binding a `from` import alias receives, or `none` for a name
+the module does not model. The local name is the `as` name, or the
+imported name; the statement records the canonical module and name. -/
+def fromBind (module name : String) : Option Bind :=
+  match module, name with
+  | "os", "getenv" | "os", "listdir" | "os", "scandir" | "os", "remove" | "os", "unlink" | "os", "replace" =>
+      some (.modFn "os" name)
+  | "os", "path" => some .pathMod
+  | "pathlib", "Path" => some .pathCls
+  | "json", "loads" | "json", "dumps" | "json", "load" | "json", "dump" =>
+      some (.modFn "json" name)
+  | "re", "findall" => some (.modFn "re" name)
+  | "statistics", "median" | "statistics", "stdev" | "statistics", "quantiles" =>
+      some (.modFn "statistics" name)
+  | "tomllib", "loads" | "tomllib", "load" => some (.modFn "tomllib" name)
+  | "ast", "parse" | "ast", "walk" => some (.modFn "ast" name)
+  | "csv", "reader" | "csv", "DictReader" => some (.modFn "csv" name)
+  | _, _ => none
+
+/-- `import a`, with optional `as`. -/
+def importAlias (Γ : Scope) : Ast → Option (Scope × PyStmt)
   | .node .alias_ (.ident name :: asName :: _) _ =>
     let name := text name
     let local? := match asName with
       | .ident a => some (text a)
       | .null => some name
       | _ => none
-    let found : Option Bind :=
-      if fromPathlib then (if name == "Path" then some .pathCls else none)
-      else match name with
-        | "os" => some .osMod
-        | "sys" => some .sysMod
-        | "pathlib" => some .pathlibMod
-        | _ => none
+    let found : Option Bind := match name with
+      | "os" => some .osMod
+      | "sys" => some .sysMod
+      | "pathlib" => some .pathlibMod
+      | _ => none
     match local?, found with
     | some x, some b => (bind Γ x b).map (·, .import name [])
     | _, _ => none
   | _ => none
 
-def imports (fromPathlib : Bool) : Scope → List Ast → Option (Scope × List PyStmt)
+def imports : Scope → List Ast → Option (Scope × List PyStmt)
   | Γ, [] => some (Γ, [])
   | Γ, a :: rest => do
-    let (Γ, s) ← importAlias fromPathlib Γ a
-    let (Γ, ss) ← imports fromPathlib Γ rest
+    let (Γ, s) ← importAlias Γ a
+    let (Γ, ss) ← imports Γ rest
     return (Γ, s :: ss)
+
+/-- `from <module> import <name>`, with optional `as`: the local name
+binds to the modeled function, class or submodule, and the statement
+records the canonical module and name. -/
+def fromImport (module : String) (Γ : Scope) : List Ast → Option (Scope × List PyStmt)
+  | [] => some (Γ, [])
+  | .node .alias_ (.ident name :: asName :: _) _ :: rest => do
+    let name := text name
+    let local? := match asName with
+      | .ident a => some (text a)
+      | .null => some name
+      | _ => none
+    let b ← fromBind module name
+    let x ← local?
+    let Γ ← bind Γ x b
+    let (Γ, ss) ← fromImport module Γ rest
+    return (Γ, .import module [name] :: ss)
+  | _ => none
 
 /-- Lower an assignment `x = v`.  A file handle is bound like a `Path`
 value, so `f = open('a')` then `f.read()` lowers through the same
@@ -1314,9 +1530,9 @@ def stmts : Nat → Scope → List Ast → Nat → Bool → Option (Scope × Lis
     -- Only a top-level statement list assigns.
     guard !isNestedMutator Γ n nested s
     let (Γ, out) ← match s with
-      | .node .Import [.seq names, .int 0] _ => imports false Γ names
+      | .node .Import [.seq names, .int 0] _ => imports Γ names
       | .node .ImportFrom [.ident m, .seq names, .int 0, .int 0] _ =>
-        if text m == "pathlib" then imports true Γ names else none
+        fromImport (text m) Γ names
       | .node .Assign [.seq [.node .Name (.ident x :: _) _], v, _] _ => assign Γ n (text x) v
       -- An annotated assignment with a value is an ordinary assignment
       -- once the annotation is a type expression; a bare annotation

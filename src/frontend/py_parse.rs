@@ -1444,6 +1444,19 @@ pub(super) enum Binding {
     /// A `with` target after its block: the handle is closed, so any
     /// later use of the name stays opaque.
     Closed,
+    /// A name bound by a `from` import to one modeled function or
+    /// class of a modeled module, as in `from os import getenv`.
+    /// The qualified form (`os.getenv`) is the same lowering.
+    ModuleFn {
+        module: &'static str,
+        name: &'static str,
+    },
+    /// A name bound by `from os import path` to the `os.path`
+    /// submodule: `path.join` is the qualified `os.path.join`.
+    PathMod,
+    /// A name bound by `from pathlib import Path` to the `Path`
+    /// class, including under `as`.
+    PathCls,
 }
 
 /// Most-recent-first statement bindings consulted when lowering a
@@ -1477,8 +1490,44 @@ impl Binding {
         }
         match self {
             Self::File { path, .. } | Self::Path { value: path } => mentions(path, var),
-            Self::Data | Self::Closed => false,
+            Self::Data | Self::Closed | Self::ModuleFn { .. } | Self::PathMod | Self::PathCls => {
+                false
+            }
         }
+    }
+}
+
+/// Bindings made by an import statement, consulted by the dispatch
+/// helpers below in place of literal module names. An unbound name
+/// falls back to the literal name check, so an `import os` program
+/// lowers exactly as before.
+fn module_fn(bindings: &Bindings, name: &str) -> Option<(&'static str, &'static str)> {
+    match lookup(bindings, name) {
+        Some(Binding::ModuleFn { module, name }) => Some((module, name)),
+        _ => None,
+    }
+}
+
+/// Whether `name` is bound to the `Path` class or the `os.path`
+/// submodule by a `from` import.
+fn is_path_cls(bindings: &Bindings, name: &str) -> bool {
+    matches!(lookup(bindings, name), Some(Binding::PathCls))
+}
+
+fn is_path_mod(bindings: &Bindings, name: &str) -> bool {
+    matches!(lookup(bindings, name), Some(Binding::PathMod))
+}
+
+/// Whether the receiver is the `os.path` module: the qualified
+/// `os.path` attribute or a `from os import path` binding.
+fn is_os_path(bindings: &Bindings, recv: &Expr) -> bool {
+    match recv {
+        Expr::Name(n) => is_path_mod(bindings, &n.id),
+        Expr::Attribute(attr) => {
+            attr.attr.as_str() == "path"
+                && matches!(&*attr.value, Expr::Name(n) if n.id.as_str() == "os")
+        }
+        _ => false,
     }
 }
 
@@ -1488,7 +1537,14 @@ impl Binding {
 /// So are bindings whose path uses the assigned name.
 fn record(bindings: &mut Bindings, var: &str, rhs: &Expr, lowered: &Value) {
     let propagated = match rhs {
-        Expr::Name(n) if n.id.as_str() != var => lookup(bindings, &n.id).cloned(),
+        Expr::Name(n) if n.id.as_str() != var => {
+            let binding = lookup(bindings, &n.id).cloned();
+            // A module function or the `Path` class aliases only
+            // under the same name; an alias under a new name is a
+            // distinct binding, so the propagation keeps only the
+            // file and path forms.
+            binding.filter(|b| matches!(b, Binding::File { .. } | Binding::Path { .. }))
+        }
         _ => None,
     };
     bindings.retain(|(name, _)| name != var);
@@ -1511,7 +1567,9 @@ fn record(bindings: &mut Bindings, var: &str, rhs: &Expr, lowered: &Value) {
         Expr::Call(call)
             if call.keywords.is_empty()
                 && call.args.len() == 1
-                && name(&call.func).ok() == Some("Path") =>
+                && name(&call.func)
+                    .ok()
+                    .is_some_and(|n| n == "Path" || is_path_cls(bindings, n)) =>
         {
             Some(Binding::Path {
                 value: lowered.clone(),
@@ -1819,6 +1877,114 @@ fn collect_loop_targets<'a>(target: &'a Expr, out: &mut Vec<&'a str>) -> Result<
     }
 }
 
+/// The modeled module of a `from` import alias and the binding the
+/// local name receives. A name the module does not model, an alias
+/// for a module name itself, or a `*` import stays unbound, so the
+/// statement stays opaque. `Counter` is recorded as an import only
+/// by the statement arm, so it has no binding here.
+fn from_import(module: &str, alias: &ast::Alias) -> Option<(&'static str, Binding)> {
+    let name = alias.name.as_str();
+    Some(match (module, name) {
+        ("os", "getenv" | "listdir" | "scandir" | "remove" | "unlink" | "replace") => (
+            "os",
+            Binding::ModuleFn {
+                module: "os",
+                name: match name {
+                    "getenv" => "getenv",
+                    "listdir" => "listdir",
+                    "scandir" => "scandir",
+                    "remove" => "remove",
+                    "unlink" => "unlink",
+                    _ => "replace",
+                },
+            },
+        ),
+        ("os", "path") => ("os", Binding::PathMod),
+        ("pathlib", "Path") => ("pathlib", Binding::PathCls),
+        ("json", "loads" | "dumps" | "load" | "dump") => (
+            "json",
+            Binding::ModuleFn {
+                module: "json",
+                name: match name {
+                    "loads" => "loads",
+                    "dumps" => "dumps",
+                    "load" => "load",
+                    _ => "dump",
+                },
+            },
+        ),
+        ("re", "findall") => (
+            "re",
+            Binding::ModuleFn {
+                module: "re",
+                name: "findall",
+            },
+        ),
+        ("statistics", "median" | "stdev" | "quantiles") => (
+            "statistics",
+            Binding::ModuleFn {
+                module: "statistics",
+                name: match name {
+                    "median" => "median",
+                    "stdev" => "stdev",
+                    _ => "quantiles",
+                },
+            },
+        ),
+        ("tomllib", "loads" | "load") => (
+            "tomllib",
+            Binding::ModuleFn {
+                module: "tomllib",
+                name: match name {
+                    "loads" => "loads",
+                    _ => "load",
+                },
+            },
+        ),
+        ("ast", "parse" | "walk") => (
+            "ast",
+            Binding::ModuleFn {
+                module: "ast",
+                name: match name {
+                    "parse" => "parse",
+                    _ => "walk",
+                },
+            },
+        ),
+        ("csv", "reader" | "DictReader") => (
+            "csv",
+            Binding::ModuleFn {
+                module: "csv",
+                name: match name {
+                    "reader" => "reader",
+                    _ => "DictReader",
+                },
+            },
+        ),
+        _ => return None,
+    })
+}
+
+/// The local name a `from` alias binds: the `as` name, else the
+/// imported name. A reserved or `__` name stays unbound, so the
+/// import stays opaque.
+fn local_name(alias: &ast::Alias) -> Option<&str> {
+    let local = alias
+        .asname
+        .as_ref()
+        .map_or(alias.name.as_str(), |n| n.as_str());
+    if local.contains("__") {
+        return None;
+    }
+    // `Path` is reserved as a binding name, but importing the class
+    // under its own name is the modeled form, as in the existing arm.
+    if local == "Path" && alias.asname.is_none() && alias.name.as_str() == "Path" {
+        return Some(local);
+    }
+    identifier(local, true).ok()?;
+    Some(local)
+}
+
 fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Statement> {
     match stmt {
         // `if` and the loops lower to the checker's over-approximation:
@@ -2123,12 +2289,16 @@ fn statement(bindings: &mut Bindings, stmt: &Stmt, in_loop: bool) -> Result<Stat
             if s.level.is_none_or(|level| level.to_u32() == 0)
                 && let Some(module) = s.module.as_deref()
                 && let [alias] = s.names.as_slice()
-                && alias.asname.is_none()
-                && matches!(
-                    (module, alias.name.as_str()),
-                    ("pathlib", "Path") | ("collections", "Counter")
-                ) =>
+                && ((matches!((module, alias.name.as_str()), ("collections", "Counter"))
+                    && alias.asname.is_none())
+                    || (from_import(module, alias).is_some() && local_name(alias).is_some())) =>
         {
+            if let Some((_, bound)) = from_import(module, alias)
+                && let Some(local) = local_name(alias)
+            {
+                bindings.retain(|(name, _)| *name != local);
+                bindings.insert(0, (local.to_owned(), bound));
+            }
             Ok(Statement::Import {
                 module: module.into(),
                 names: vec![alias.name.to_string()],
@@ -2497,8 +2667,17 @@ pub(super) fn value(bindings: &Bindings, expr: &Expr) -> Result<Value> {
                 "use of a closed file handle"
             );
             // A module is not data: `os.replace(a, b)` renames a file, but
-            // it has the form of the string method `replace`.
-            ensure!(!MODULES.contains(&id), "module used as a value");
+            // it has the form of the string method `replace`. A name
+            // bound by a `from` import is not a value either, so a
+            // bare use of it stays opaque.
+            ensure!(
+                !MODULES.contains(&id)
+                    && !matches!(
+                        lookup(bindings, id),
+                        Some(Binding::ModuleFn { .. } | Binding::PathMod | Binding::PathCls)
+                    ),
+                "module used as a value"
+            );
             Ok(Value::Var {
                 name: id.to_owned(),
             })
@@ -2936,12 +3115,25 @@ fn function(bindings: &Bindings, call: &ast::ExprCall) -> Result<Value> {
         }
         return method(bindings, attr, args, keywords);
     }
+    // A bare name bound by a `from` import lowers exactly as its
+    // qualified form (`from os import getenv` is `os.getenv`). The
+    // CSV reader keeps its own gate, which takes only a file input.
+    if csv::is_reader_bound(&call.func, bindings) {
+        let [file] = args else {
+            bail!("expected one CSV file")
+        };
+        return csv::reader(file, keywords);
+    }
+    if let Some((module, fname)) = module_fn(bindings, name(&call.func)?) {
+        return module_function(bindings, module, fname, args, keywords);
+    }
     match (name(&call.func)?, args, keywords) {
         ("Counter", [input], []) => reports::counter(input),
         // A `Path` construction in value position lowers to its single
         // argument, so `p = Path('a')` can be recorded as a bound path
         // value and later `p.read_text()` reaches the checker.
-        ("Path", [path], []) => value(bindings, path),
+        ("Path", [path], []) if !is_path_cls(bindings, "Path") => value(bindings, path),
+        (fname, [path], []) if is_path_cls(bindings, fname) => value(bindings, path),
         // Interpreter version metadata is independent of workspace inputs.
         // Keep this exception local to print, outside general attribute lookup.
         ("print", [Expr::Attribute(attr)], [])
@@ -3344,6 +3536,85 @@ fn holds_data(bindings: &Bindings, name: &str) -> bool {
 // call is flattened, so `Path('d') / 'f'` and `os.path.join('d', 'f')`
 // share the checker's `joinPath` folding. Only a `Path(...)` base is
 // accepted, so a plain string division (`x / 2`) never becomes a join.
+/// A bare-name call bound by `from` import: the same gates as the
+/// qualified `module.name` form in `method`, over the bound
+/// module and function name, so the two spellings cannot drift.
+fn module_function(
+    bindings: &Bindings,
+    module: &str,
+    fname: &str,
+    args: &[Expr],
+    keywords: &[ast::Keyword],
+) -> Result<Value> {
+    match (module, fname, args, keywords) {
+        ("os", "getenv", [key], []) => Ok(Value::EnvRead {
+            key: boxed(bindings, key)?,
+        }),
+        ("os", "listdir" | "scandir", [], []) => Ok(Value::PathRead {
+            path: Box::new(Value::LitStr { v: ".".into() }),
+        }),
+        ("os", "listdir" | "scandir", [dir], []) => metadata_read(bindings, dir),
+        ("os", "remove" | "unlink", [path], []) => Ok(Value::PathDelete {
+            path: boxed(bindings, path)?,
+        }),
+        ("os", "replace", [src, dst], []) => Ok(Value::CallPure {
+            args: vec![metadata_read(bindings, src)?, metadata_read(bindings, dst)?],
+        }),
+        ("json", "loads", [v], []) => Ok(Value::CallPure {
+            args: vec![value(bindings, v)?],
+        }),
+        ("json", "dumps", [input], _) => reports::json_format(bindings, input, keywords),
+        ("json", "load", [input], []) => Ok(Value::CallPure {
+            args: vec![read_open(bindings, input, &["r", "rb", "rw"])?],
+        }),
+        ("json", "dump", [data, dest], _) => {
+            // `json.dump(data, handle)` writes the serialized data to
+            // the bound handle. Only a `File` binding opened for
+            // writing accepts it, as for the qualified form.
+            let Expr::Name(dest_name) = dest else {
+                bail!("unsupported json.dump destination")
+            };
+            ensure!(
+                !matches!(data, Expr::Name(n) if n.id == dest_name.id),
+                "json.dump data is the destination handle"
+            );
+            if let Some(Binding::File { path, mode }) = lookup(bindings, dest_name.id.as_str())
+                && (mode == "w" || mode == "rw")
+            {
+                return Ok(Value::PathWrite {
+                    path: Box::new(path.clone()),
+                    val: Box::new(reports::json_format(bindings, data, keywords)?),
+                });
+            }
+            bail!("unsupported json.dump destination")
+        }
+        ("re", "findall", [pattern, text, flags @ ..], []) => {
+            findall(bindings, pattern, text, flags)
+        }
+        ("statistics", "median" | "stdev", [input], []) => reductions::statistic(input),
+        ("statistics", "quantiles", [input], [kw])
+            if kw.arg.as_deref() == Some("n") && positive_integer(&kw.value) =>
+        {
+            Ok(Value::CallPure {
+                args: vec![reductions::data_source(input)?, Value::LitOther],
+            })
+        }
+        ("tomllib", "loads", [text], []) => Ok(Value::CallPure {
+            args: vec![report_text(bindings, text)?],
+        }),
+        ("tomllib", "load", [input], []) => Ok(Value::CallPure {
+            args: vec![read_open(bindings, input, &["rb", "rw"])?],
+        }),
+        ("ast", "parse", [text], []) => Ok(Value::CallPure {
+            args: vec![report_text(bindings, text)?],
+        }),
+        ("ast", "walk", [tree], []) => Ok(Value::CallPure {
+            args: vec![value(bindings, tree)?],
+        }),
+        _ => bail!("unsupported Python call"),
+    }
+}
+
 fn join_parts(bindings: &Bindings, left: &Expr, right: &Expr) -> Result<Value> {
     // Walk the left spine, collecting components right-to-left, then
     // reverse once so the `Path(...)` base comes first.
@@ -3351,7 +3622,10 @@ fn join_parts(bindings: &Bindings, left: &Expr, right: &Expr) -> Result<Value> {
     let mut cur = left;
     loop {
         match cur {
-            Expr::Call(call) if name(&call.func)? == "Path" && call.keywords.is_empty() => {
+            Expr::Call(call)
+                if (name(&call.func)? == "Path" || is_path_cls(bindings, name(&call.func)?))
+                    && call.keywords.is_empty() =>
+            {
                 let [single] = call.args.as_slice() else {
                     bail!("unsupported path join")
                 };
@@ -3586,9 +3860,7 @@ fn method(
             bail!("unsupported json.dump destination")
         }
         ("getsize" | "exists" | "isfile" | "isdir" | "lexists" | "islink", [path], [])
-            if let Expr::Attribute(module) = attr.value.as_ref()
-                && module.attr.as_str() == "path"
-                && name(&module.value)? == "os" =>
+            if is_os_path(bindings, &attr.value) =>
         {
             // Existence and type are weaker than the size and identity
             // metadata above, so the same read and taint is a sound
@@ -3620,9 +3892,15 @@ fn method(
     // or a `Path` value (`p = Path('d') / 'f'`, then `p.read_text()`).
     // The binding carries the lowered path and mode, so the same
     // read/write/delete decisions as a direct call are emitted. A bound
-    // value that does not fit the method stays opaque.
+    // value that does not fit the method stays opaque. A `from` import
+    // binding (`path`, `Path`) is a module or class, not a value, so
+    // it falls through to the module gates below.
     if let Expr::Name(recv) = attr.value.as_ref()
         && let Some(binding) = lookup(bindings, &recv.id)
+        && !matches!(
+            binding,
+            Binding::ModuleFn { .. } | Binding::PathMod | Binding::PathCls
+        )
     {
         return bound_method(bindings, binding, method, args, keywords);
     }
@@ -3690,7 +3968,14 @@ fn method(
         "expandtabs" => Some((0, 1)),
         _ => None,
     };
-    if let Some((lo, hi)) = value_args
+    // `os.replace(a, b)` is a module call, not the string method
+    // `replace`: its receiver is the `os` module, so it is decided
+    // by the qualified gate below, not by the value rule here.
+    let is_os_replace = method == "replace"
+        && matches!(&*attr.value, Expr::Name(recv) if recv.id.as_str() == "os")
+        && lookup(bindings, "os").is_none();
+    if !is_os_replace
+        && let Some((lo, hi)) = value_args
         && (lo..=hi).contains(&args.len())
         && !matches!(&*attr.value, Expr::Attribute(_))
     {
@@ -3732,7 +4017,7 @@ fn method(
     if ((matches!(method, "join" | "format_map") && args.len() == 1)
         || (method == "format" && !args.is_empty()))
         && keywords.is_empty()
-        && !matches!(&*attr.value, Expr::Attribute(module) if module.attr.as_str() == "path")
+        && !is_os_path(bindings, &attr.value)
     {
         let mut inputs = vec![value(bindings, &attr.value)?];
         for arg in args {
@@ -3747,9 +4032,7 @@ fn method(
     if method == "join"
         && keywords.is_empty()
         && !args.is_empty()
-        && let Expr::Attribute(module) = attr.value.as_ref()
-        && module.attr.as_str() == "path"
-        && name(&module.value)? == "os"
+        && is_os_path(bindings, &attr.value)
     {
         return Ok(Value::JoinPath {
             parts: args
@@ -3768,9 +4051,7 @@ fn method(
     // names no file. A keyword, a count outside the table, or a
     // receiver that is not the `os.path` module stays opaque.
     if keywords.is_empty()
-        && let Expr::Attribute(module) = attr.value.as_ref()
-        && module.attr.as_str() == "path"
-        && name(&module.value)? == "os"
+        && is_os_path(bindings, &attr.value)
         && path_value_arity(method).is_some_and(|(lo, hi)| (lo..=hi).contains(&args.len()))
     {
         return Ok(Value::CallPure {
@@ -3791,7 +4072,10 @@ fn method(
         let [path] = call.args.as_slice() else {
             bail!("unsupported path")
         };
-        ensure!(name(&call.func)? == "Path", "unsupported method receiver");
+        ensure!(
+            name(&call.func)? == "Path" || is_path_cls(bindings, name(&call.func)?),
+            "unsupported method receiver"
+        );
         if let ("samefile", [other]) = (method, args) {
             return Ok(Value::CallPure {
                 args: vec![
@@ -3841,34 +4125,70 @@ fn method(
                 .collect::<Result<Vec<_>>>()?,
         });
     }
-    match (name(&attr.value)?, method, args) {
-        ("statistics", "median" | "stdev", [Expr::GeneratorExp(generator)]) => {
-            generators::reduction(method, generator)
+    // A qualified module call: the receiver must be the module
+    // itself, unbound, so `os.getenv` means `os` and a rebound
+    // name cannot borrow the module's gate.
+    if let Expr::Name(recv) = &*attr.value
+        && lookup(bindings, &recv.id).is_none()
+    {
+        match (recv.id.as_str(), method, args) {
+            ("statistics", "median" | "stdev", [Expr::GeneratorExp(generator)]) => {
+                return generators::reduction(method, generator);
+            }
+            ("statistics", "median" | "stdev", [input]) => return reductions::statistic(input),
+            // Listing a directory discloses its entry names only; a
+            // read of the directory is the same gate `ls` uses. No
+            // argument reads the current directory, which the checker
+            // joins to its cwd.
+            ("os", "listdir" | "scandir", []) => {
+                return Ok(Value::PathRead {
+                    path: Box::new(Value::LitStr { v: ".".into() }),
+                });
+            }
+            ("os", "listdir" | "scandir", [dir]) => return metadata_read(bindings, dir),
+            ("os", "getenv", [key]) => {
+                return Ok(Value::EnvRead {
+                    key: boxed(bindings, key)?,
+                });
+            }
+            ("json", "load", [input]) => {
+                return Ok(Value::CallPure {
+                    args: vec![read_open(bindings, input, &["r", "rb", "rw"])?],
+                });
+            }
+            ("tomllib", "load", [input]) => {
+                return Ok(Value::CallPure {
+                    args: vec![read_open(bindings, input, &["rb", "rw"])?],
+                });
+            }
+            ("ast", "parse", [text]) | ("tomllib", "loads", [text]) => {
+                return Ok(Value::CallPure {
+                    args: vec![report_text(bindings, text)?],
+                });
+            }
+            ("re", "findall", [pattern, text, flags @ ..]) => {
+                return findall(bindings, pattern, text, flags);
+            }
+            ("json", "loads", [v]) => {
+                return Ok(Value::CallPure {
+                    args: vec![value(bindings, v)?],
+                });
+            }
+            // `os.remove` deletes the named file; `os.replace`
+            // renames, so both paths are read. The bare-name forms
+            // lower the same way through `module_function`.
+            ("os", "remove" | "unlink", [path]) => {
+                return Ok(Value::PathDelete {
+                    path: boxed(bindings, path)?,
+                });
+            }
+            ("os", "replace", [src, dst]) => {
+                return Ok(Value::CallPure {
+                    args: vec![metadata_read(bindings, src)?, metadata_read(bindings, dst)?],
+                });
+            }
+            _ => {}
         }
-        ("statistics", "median" | "stdev", [input]) => reductions::statistic(input),
-        // Listing a directory discloses its entry names only; a read of
-        // the directory is the same gate `ls` uses. No argument reads
-        // the current directory, which the checker joins to its cwd.
-        ("os", "listdir" | "scandir", []) => Ok(Value::PathRead {
-            path: Box::new(Value::LitStr { v: ".".into() }),
-        }),
-        ("os", "listdir" | "scandir", [dir]) => metadata_read(bindings, dir),
-        ("os", "getenv", [key]) => Ok(Value::EnvRead {
-            key: boxed(bindings, key)?,
-        }),
-        ("json", "load", [input]) => Ok(Value::CallPure {
-            args: vec![read_open(bindings, input, &["r", "rb", "rw"])?],
-        }),
-        ("tomllib", "load", [input]) => Ok(Value::CallPure {
-            args: vec![read_open(bindings, input, &["rb", "rw"])?],
-        }),
-        ("ast", "parse", [text]) | ("tomllib", "loads", [text]) => Ok(Value::CallPure {
-            args: vec![report_text(bindings, text)?],
-        }),
-        ("re", "findall", [pattern, text, flags @ ..]) => findall(bindings, pattern, text, flags),
-        ("json", "loads", [v]) => Ok(Value::CallPure {
-            args: vec![value(bindings, v)?],
-        }),
-        _ => bail!("unsupported Python method"),
     }
+    bail!("unsupported Python method")
 }
