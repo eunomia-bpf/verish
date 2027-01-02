@@ -450,7 +450,7 @@ def cmdEventsList (cwd : NormPath) (cmd : String) (args : List String) : List Os
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash" | "fg" | "bg" | "suspend" | "umask" | "ulimit"
   | "dirs"
   | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" | "trap"
-  | "alias" | "unalias" | "history" | "times" => []
+  | "alias" | "unalias" | "history" | "times" | "kill" => []
   | "cat" | "wc" =>
     procSubstReads cwd files
   | "cut" =>
@@ -989,6 +989,17 @@ def timesOk : List String → Bool
   | [] => true
   | _ => false
 
+/-- A `kill` report: `-l` or `-L` alone. Both only print the
+signal name and number table; neither sends a signal nor opens
+a file. Every form naming a process, job or signal (`kill 1`,
+`kill -9 1`, `kill -s TERM 1`, `kill -l 9`) sends a signal the
+model does not describe, so all stay refused, as does a bare
+`kill`. -/
+def killOk : List String → Bool
+  | ["-l"] => true
+  | ["-L"] => true
+  | _ => false
+
 /-- An `alias` report: no argument, `-p` (list every alias), or
 one name without `=` (print that one alias). A `name=value` word
 defines an alias, and any other flag-like word or extra operand
@@ -1160,6 +1171,7 @@ def toolOptionsOk (cmd : String) (args : List String) : Bool :=
   | "logout" => logoutOk args
   | "alias" => aliasOk args
   | "times" => timesOk args
+  | "kill" => killOk args
   | "unalias" => unaliasOk args
   | "history" => historyOk args
   | "shift" => shiftOk args
@@ -1283,7 +1295,7 @@ def cmdSpecOk (cmd : String) (args : List String) : Bool :=
   | "wait" | "jobs" | "disown" | "shift" | "type" | "hash"
   | "fg" | "bg" | "suspend" | "umask" | "ulimit" | "dirs"
   | "caller" | "help" | "shopt" | "enable" | "bind" | "fc" | "logout" | "trap"
-  | "alias" | "unalias" | "history" | "times" => true
+  | "alias" | "unalias" | "history" | "times" | "kill" => true
   | "python3" | "python" =>
     match args with
     | ["-c", _] => true
@@ -2177,6 +2189,38 @@ theorem cmdEvents_trap_install :
 theorem cmdEvents_trap_delete :
     cmdEvents ["w"] "trap" ["", "INT"] = none := by
   simp [cmdEvents, toolOptionsOk, trapOk]
+
+theorem cmdEvents_kill_l :
+    cmdEvents ["w"] "kill" ["-l"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, killOk]
+
+theorem cmdEvents_kill_L :
+    cmdEvents ["w"] "kill" ["-L"] = some [] := by
+  simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, killOk]
+
+theorem cmdEvents_kill_process :
+    cmdEvents ["w"] "kill" ["1"] = none := by
+  simp [cmdEvents, toolOptionsOk, killOk]
+
+theorem cmdEvents_kill_signal :
+    cmdEvents ["w"] "kill" ["-9", "1"] = none := by
+  simp [cmdEvents, toolOptionsOk, killOk]
+
+theorem cmdEvents_kill_named_signal :
+    cmdEvents ["w"] "kill" ["-s", "TERM", "1"] = none := by
+  simp [cmdEvents, toolOptionsOk, killOk]
+
+theorem cmdEvents_kill_l_with_number :
+    cmdEvents ["w"] "kill" ["-l", "9"] = none := by
+  simp [cmdEvents, toolOptionsOk, killOk]
+
+theorem cmdEvents_kill_both_listings :
+    cmdEvents ["w"] "kill" ["-l", "-L"] = none := by
+  simp [cmdEvents, toolOptionsOk, killOk]
+
+theorem cmdEvents_kill_no_args :
+    cmdEvents ["w"] "kill" [] = none := by
+  simp [cmdEvents, toolOptionsOk, killOk]
 theorem cmdEvents_alias_no_args :
     cmdEvents ["w"] "alias" [] = some [] := by
   simp [cmdEvents, cmdEventsList, toolOptionsOk, cmdSpecOk, aliasOk]
